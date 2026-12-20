@@ -1,4 +1,4 @@
-# APIauto-checkin
+# UniCheckin
 
 面向多站点的多账号自动签到工具，内置支持星驰、AgentRouter、AnyRouter、Star API、OpenAstra、方舟Ai 与自定义 New API / One API / Sub2API 站点。每日定时统一执行一次汇总签到，并将结果合并推送至 Telegram 及其他已配置通知渠道，同时生成可导出的运行明细报告。
 

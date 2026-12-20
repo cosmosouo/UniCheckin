@@ -1,6 +1,6 @@
 # 贡献指南
 
-欢迎为 APIauto-checkin 的星驰签到和通知功能贡献代码。
+欢迎为 UniCheckin 的多平台签到与通知功能贡献代码。
 
 ## 📋 目录
 
@@ -22,8 +22,8 @@
 ### 克隆仓库
 
 ```bash
-git clone https://github.com/你的用户名/APIauto-checkin.git
-cd APIauto-checkin
+git clone https://github.com/你的用户名/UniCheckin.git
+cd UniCheckin
 ```
 
 ### 安装依赖
@@ -245,7 +245,7 @@ PR 会自动更新，无需创建新的 PR。
 
 如果你有任何问题：
 
-- 查看当前仓库的 [Issues](https://github.com/cosmosouo/APIauto-checkin/issues)
+- 查看当前仓库的 [Issues](https://github.com/cosmosouo/UniCheckin/issues)
 - 创建新的 Issue 描述你的问题
 - 在 PR 中 @维护者 寻求帮助
 
