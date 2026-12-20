@@ -1,4 +1,4 @@
-name: 多平台自动签到（AgentRouter、New API、One API）
+name: 多平台自动签到（星驰、AgentRouter、New API、One API）
 on:
   schedule:
     # 每日两次：北京时间 12:00（UTC 04:00）与 00:00（UTC 16:00）
@@ -59,6 +59,7 @@ jobs:
         tests/test_singbox.py
         tests/test_softether.py
         tests/test_waf.py
+        tests/test_xingchi.py
         --no-cov -q
 
     - name: 诊断 AgentRouter 公开接口
@@ -248,9 +249,19 @@ jobs:
         PROXY_REQUIRED: false
       run: bash scripts/setup_proxy.sh
 
+    - name: 恢复星驰加密会话
+      uses: actions/cache/restore@v5
+      with:
+        path: .state/xingchi.enc
+        key: xingchi-session-v1-${{ vars.XINGCHI_STATE_GENERATION || '1' }}-${{ github.run_id }}-${{ github.run_attempt }}
+        restore-keys: |
+          xingchi-session-v1-${{ vars.XINGCHI_STATE_GENERATION || '1' }}-
+
     - name: 执行已配置的账号
       id: checkin
       env:
+        XINGCHI_ACCOUNTS: ${{ secrets.XINGCHI_ACCOUNTS }}
+        XINGCHI_STATE_KEY: ${{ secrets.XINGCHI_STATE_KEY }}
         AGENTROUTER_ACCOUNTS: ${{ secrets.AGENTROUTER_ACCOUNTS }}
         AGENTROUTER_ORG_ACCOUNTS: ${{ secrets.AGENTROUTER_ORG_ACCOUNTS }}
         ANYROUTER_TOP_ACCOUNTS: ${{ secrets.ANYROUTER_TOP_ACCOUNTS }}
@@ -259,6 +270,7 @@ jobs:
         ARCABOX_ACCOUNTS: ${{ secrets.ARCABOX_ACCOUNTS }}
         ANYROUTER_ACCOUNTS: ${{ secrets.ANYROUTER_ACCOUNTS }}
         PROVIDERS: ${{ secrets.PROVIDERS }}
+        CHECKIN_SCHEDULE_ENABLED: ${{ vars.CHECKIN_SCHEDULE_ENABLED }}
         AGENTROUTER_SCHEDULE_ENABLED: ${{ vars.AGENTROUTER_SCHEDULE_ENABLED }}
         WAF_BYPASS_ENABLED: ${{ vars.WAF_BYPASS_ENABLED }}
         CLOAKBROWSER_LICENSE_KEY: ${{ secrets.CLOAKBROWSER_LICENSE_KEY }}
@@ -284,6 +296,16 @@ jobs:
           uv run --frozen --extra waf python platform_checkin.py ${{ github.event_name == 'schedule' && '--scheduled' || '' }}
         else
           uv run --frozen python platform_checkin.py ${{ github.event_name == 'schedule' && '--scheduled' || '' }}
+        fi
+
+    - name: 检查星驰会话缓存文件
+      id: xingchi-state
+      if: always()
+      run: |
+        if [ -f .state/xingchi.enc ]; then
+          echo "exists=true" >> "$GITHUB_OUTPUT"
+        else
+          echo "exists=false" >> "$GITHUB_OUTPUT"
         fi
 
     - name: 确保生成可导出明细报告
@@ -329,3 +351,10 @@ jobs:
     - name: 停止代理
       if: always()
       run: bash scripts/stop_proxy.sh
+
+    - name: 保存星驰加密会话
+      if: ${{ always() && (steps.checkin.outcome == 'success' || steps.checkin.outcome == 'failure') && steps.xingchi-state.outputs.exists == 'true' }}
+      uses: actions/cache/save@v5
+      with:
+        path: .state/xingchi.enc
+        key: xingchi-session-v1-${{ vars.XINGCHI_STATE_GENERATION || '1' }}-${{ github.run_id }}-${{ github.run_attempt }}

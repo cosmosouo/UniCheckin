@@ -102,7 +102,7 @@ proxies:
 
 ## 定时调度、通知与失败日志导出
 
-- 定时：`agentrouter-signin.yml` 与 `checkin.yml` 均配置 `cron: '0 4,16 * * *'`（北京时间 12:00 与 00:00）。
+- 定时：`agentrouter-signin.yml` 配置 `cron: '0 4,16 * * *'`（北京时间 12:00 与 00:00），统一执行星驰（若已配置 `XINGCHI_ACCOUNTS`）与全部多平台站点；`checkin.yml` 仅保留手动 `workflow_dispatch` 入口，避免重复定时触发和并发推送两条消息。
 - 通知：配置 `TELEGRAM_BOT_TOKEN` + `TELEGRAM_CHAT_ID` 即可推送 Telegram；其余 8 种渠道（SMTP 邮件、PushPlus、Server 酱、钉钉、飞书、企业微信、Gotify、Bark）配置后并行推送。Telegram 超长消息自动安全分段。
 - 失败日志导出明细：每次运行生成 `checkin_logs/checkin-report.md` 和 `checkin_logs/checkin-report.json`（记录时间、站点、域名、脱敏账号、状态、错误详情与 Run URL，不包含任何凭据），并由 GitHub Actions 上传 Artifact（`checkin-logs-multi-<run_id>-<run_attempt>`，保留 30 天），同时写入 Actions Step Summary 与通知消息。
 

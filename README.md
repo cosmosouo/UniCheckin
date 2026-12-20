@@ -17,7 +17,7 @@
 
 ## 站点部署注意
 
-- **星驰 `xingchiapi.com`**：`XINGCHI_ACCOUNTS` 与 `XINGCHI_STATE_KEY` 配置后即可自动签到，结果推送 Telegram 并上传明细报告。
+- **星驰 `xingchiapi.com`**：`XINGCHI_ACCOUNTS` 与 `XINGCHI_STATE_KEY` 配置后由统一多平台工作流（`platform_checkin.py`）一并自动签到，与其余站点合并生成一条 Telegram 汇总通知与同一份明细报告（不再单独定时触发重复推送）。
 - **AnyRouter `anyrouter.top`**：GitHub 托管 Runner 会收到 `acw_sc__v2` 挑战，工作流内置纯 Python 求解器已可自动通过（无需许可证）；配置 `ANYROUTER_TOP_ACCOUNTS`（推荐面板 PAT，也支持 `new_api_refresh` Cookie 或账号密码）后即可签到。站点当前 `checkin_enabled=true`。
 - **AgentRouter `agentrouter.org` / `ps.air-outer.com`**：GitHub 托管 Runner 的出口 IP 会触发阿里云滑块验证，无法靠 HTTP 求解。请配置代理 Secret（`PROXY_MIHOMO_CONFIG`、`PROXY_SHARE_LINKS`、`PROXY_SUBSCRIPTION_URL` 或 `SOFTETHER_VPN_CONFIG` 任意一项），或通过 `MULTI_CHECKIN_RUNNER_LABEL` 使用自托管 Runner；`agentrouter-org` 默认走代理，`agentrouter` 可在 `PROVIDERS` 中设置 `{"agentrouter":{"use_proxy":true}}`。未配置代理时账号会以“需要代理”记录到失败明细。FlClash 带 `obfs` 的 SS 节点推荐将 `proxies:` 节点段保存为 `PROXY_MIHOMO_CONFIG`，无需开放订阅下载。
 - **Star API `api.hajiminbld.xyz`**：公开接口当前返回 `checkin_enabled=false`（站点尚未开启签到功能）。配置 `HAJIMINBLD_ACCOUNTS` 后，站点开启签到即会自动执行；未开启期间会记录为“跳过（站点未启用签到功能）”，不计入失败，也不会使工作流失败。
@@ -32,11 +32,11 @@
    - 站点账号：`AGENTROUTER_ORG_ACCOUNTS`、`ANYROUTER_TOP_ACCOUNTS`、`HAJIMINBLD_ACCOUNTS`、`OPENASTRA_ACCOUNTS`、`ARCABOX_ACCOUNTS`（或统一写入 `ANYROUTER_ACCOUNTS` 并指定 `provider`）。[多平台配置说明](docs/platforms.md)
    - Telegram 通知：`TELEGRAM_BOT_TOKEN`、`TELEGRAM_CHAT_ID`（也支持 SMTP 邮箱、钉钉、飞书、企微、PushPlus、Server 酱、Gotify、Bark 全部 9 种渠道）。[Telegram 配置说明](docs/telegram.md)
 2. 在 **Settings → Secrets and variables → Actions → Variables** 中确认：
-   - `CHECKIN_SCHEDULE_ENABLED=true`（星驰定时开关）
+   - `CHECKIN_SCHEDULE_ENABLED=true`（星驰在统一调度中的开关；设为 `false` 可仅跳过星驰）
    - `MULTI_CHECKIN_SCHEDULE_ENABLED=true`（多平台定时开关）
    - `WAF_BYPASS_ENABLED=true`（为 `anyrouter.top`、`agentrouter.org`、`ps.air-outer.com` 启用 WAF Cookie 自动求解：优先使用内置纯 Python `acw_sc__v2` 求解，无需浏览器或许可证；如需浏览器回退，可额外配置 `CLOAKBROWSER_LICENSE_KEY` Secret）
    - 如启用 `agentrouter-org` 需要代理，在 Secrets 中配置 `PROXY_MIHOMO_CONFIG`、`PROXY_SHARE_LINKS`、`PROXY_SUBSCRIPTION_URL` 或 `SOFTETHER_VPN_CONFIG` 任意一项。
-3. 两个工作流均按北京时间 **12:00（UTC 04:00）** 和 **00:00（UTC 16:00）** 自动调度（`cron: '0 4,16 * * *'`），也可在 **Actions** 页面手动运行 `workflow_dispatch`（勾选 `validate_only` 仅做离线测试与公开接口诊断）。
+3. 统一工作流（`agentrouter-signin.yml`）按北京时间 **12:00（UTC 04:00）** 和 **00:00（UTC 16:00）** 自动调度（`cron: '0 4,16 * * *'`），汇总星驰与全部多平台账号后推送一条通知；`checkin.yml` 仅保留手动 `workflow_dispatch` 用于单独验证或临时单跑星驰，也可在 **Actions** 页面手动运行 `workflow_dispatch`（勾选 `validate_only` 仅做离线测试与公开接口诊断）。
 
 ## 失败日志导出明细
 
@@ -44,8 +44,8 @@
   - `checkin-report.json`（结构化结果，包含时间、站点、域名、脱敏账号、状态、错误信息、运行链接）
   - `checkin-report.md`（可直接阅读的 Markdown 报告，含失败明细）
 - GitHub Actions 会在每次运行后自动上传 Artifact（保留 30 天）：
-  - 多平台：`checkin-logs-multi-<run_id>-<run_attempt>`
-  - 星驰：`checkin-logs-xingchi-<run_id>-<run_attempt>`
+  - 统一签到：`checkin-logs-multi-<run_id>-<run_attempt>`
+  - 仅手动单跑星驰：`checkin-logs-xingchi-<run_id>-<run_attempt>`
 - 运行摘要页（Step Summary）会直接展示 `checkin-report.md` 内容；Telegram 推送在有失败时会附带失败明细日志路径与 Artifact 名称。
 
 ## 本地运行
@@ -54,7 +54,6 @@
 
 ```bash
 uv sync --frozen
-uv run python xingchi_checkin.py
 uv run python platform_checkin.py
 ```
 

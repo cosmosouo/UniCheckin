@@ -9,6 +9,9 @@ import platform_checkin as app
 @pytest.fixture(autouse=True)
 def isolated(monkeypatch, tmp_path):
 	for name in (
+		'XINGCHI_ACCOUNTS',
+		'XINGCHI_STATE_KEY',
+		'CHECKIN_SCHEDULE_ENABLED',
 		'ANYROUTER_ACCOUNTS',
 		'AGENTROUTER_ACCOUNTS',
 		'AGENTROUTER_ORG_ACCOUNTS',
@@ -128,7 +131,7 @@ def test_preflight_stops_before_a_write(monkeypatch, response):
 
 def test_disabled_newapi_site_is_skipped_before_a_write(monkeypatch):
 	config(monkeypatch, [{'provider': 'hajiminbld', 'token': 'secret-token'}])
-	details = []
+	details: list[dict[str, str]] = []
 	calls = []
 
 	def handle(request):
@@ -149,7 +152,7 @@ def test_disabled_newapi_site_is_skipped_before_a_write(monkeypatch):
 
 def test_disabled_newapi_site_is_skipped_when_reported_by_post(monkeypatch):
 	config(monkeypatch, [{'provider': 'hajiminbld', 'token': 'secret-token'}])
-	details = []
+	details: list[dict[str, str]] = []
 	calls = []
 
 	def handle(request):
@@ -820,7 +823,7 @@ def test_arcabox_token_already_checked_reports_reward(monkeypatch):
 )
 def test_arcabox_disabled_or_ineligible_site_is_skipped(monkeypatch, status_data, expected_parts):
 	monkeypatch.setenv('ARCABOX_ACCOUNTS', json.dumps([{'token': 'arc-token'}]))
-	details = []
+	details: list[dict[str, str]] = []
 	calls = []
 
 	def handle(request):
@@ -1015,3 +1018,109 @@ def test_run_accounts_records_structured_details_and_main_exports_failure_report
 	assert len(sent) == 1
 	assert '失败明细日志' in sent[0][1]
 	assert 'checkin-logs-multi-555-2' in sent[0][1]
+
+
+def test_xingchi_included_in_unified_checkin_and_single_notification(monkeypatch, tmp_path):
+	from cryptography.fernet import Fernet
+
+	import xingchi_checkin as xingchi
+	from utils.notify import notify
+
+	key = Fernet.generate_key().decode()
+	store = xingchi.StateStore(tmp_path / 'xingchi.enc', key)
+	monkeypatch.setattr(xingchi, 'state_store', lambda: store)
+	monkeypatch.setenv('XINGCHI_ACCOUNTS', json.dumps([{'name': '星驰主号', 'auth_token': 'xc-token'}]))
+	monkeypatch.setenv('ANYROUTER_TOP_ACCOUNTS', json.dumps([{'name': 'AnyRouter', 'token': 'ar-token'}]))
+	monkeypatch.setenv('CHECKIN_LOG_DIR', str(tmp_path / 'logs'))
+	monkeypatch.setenv('GITHUB_REPOSITORY', 'cosmosouo/APIauto-checkin')
+	monkeypatch.setenv('GITHUB_RUN_ID', '666')
+	calls = []
+
+	def xingchi_handle(request):
+		calls.append((request.method, request.url.host))
+		if request.url.host == 'api.xingchiapi.com':
+			assert request.headers['authorization'] == 'Bearer xc-token'
+			if request.method == 'GET':
+				claimed = ('POST', 'api.xingchiapi.com') in calls
+				return httpx.Response(200, json={'code': 0, 'data': {'enabled': True, 'claimed_today': claimed}})
+			return httpx.Response(200, json={'code': 0, 'data': {'amount': 300}})
+		return status(True)
+
+	real_client = httpx.Client
+	monkeypatch.setattr(
+		app.httpx, 'Client', lambda **kwargs: real_client(transport=httpx.MockTransport(xingchi_handle))
+	)
+	sent = []
+	monkeypatch.setattr(notify, 'push_message', lambda title, content, msg_type='text': sent.append((title, content)))
+
+	assert app.main([]) == 0
+	assert len(sent) == 1
+	title, content = sent[0]
+	assert title == '多平台签到'
+	assert '[完成] xingchi · XINGCHI_ACCOUNTS[1] · 星驰主号：' in content
+	assert '$300.00' in content
+	assert '[完成] anyrouter · ANYROUTER_TOP_ACCOUNTS[1] · AnyRouter：今日已签到' in content
+	payload = json.loads((tmp_path / 'logs' / 'checkin-report.json').read_text(encoding='utf-8'))
+	assert payload['total'] == 2 and payload['failed'] == 0
+	assert [entry['provider'] for entry in payload['entries']] == ['xingchi', 'anyrouter']
+
+
+def test_xingchi_failure_isolated_and_schedule_switch_respected(monkeypatch, tmp_path):
+	from cryptography.fernet import Fernet
+
+	import xingchi_checkin as xingchi
+
+	store = xingchi.StateStore(tmp_path / 'xingchi.enc', Fernet.generate_key().decode())
+	monkeypatch.setattr(xingchi, 'state_store', lambda: store)
+	monkeypatch.setenv('XINGCHI_ACCOUNTS', 'invalid-json')
+	monkeypatch.setenv('ANYROUTER_TOP_ACCOUNTS', json.dumps([{'name': 'AnyRouter', 'token': 'ar-token'}]))
+
+	details: list[dict[str, str]] = []
+	lines, failed = app.run_accounts(transport=httpx.MockTransport(lambda req: status(True)), details_out=details)
+	assert failed is True
+	assert len(lines) == 2
+	assert lines[0].startswith('[失败] xingchi · XINGCHI_ACCOUNTS · 星驰配置：')
+	assert lines[1].startswith('[完成] anyrouter · ANYROUTER_TOP_ACCOUNTS[1] · AnyRouter：')
+	assert [entry['status'] for entry in details] == ['failed', 'success']
+
+	monkeypatch.setenv('CHECKIN_SCHEDULE_ENABLED', 'false')
+	details.clear()
+	lines, failed = app.run_accounts(
+		scheduled=True, transport=httpx.MockTransport(lambda req: status(True)), details_out=details
+	)
+	assert failed is False
+	assert lines[0].startswith('[跳过] xingchi · XINGCHI_ACCOUNTS：')
+	assert lines[1].startswith('[完成] anyrouter · ANYROUTER_TOP_ACCOUNTS[1] · AnyRouter：')
+	assert [entry['status'] for entry in details] == ['skipped', 'success']
+
+
+def test_xingchi_runs_in_platform_checkin_without_proxy(monkeypatch, tmp_path):
+	from cryptography.fernet import Fernet
+
+	import xingchi_checkin as xingchi
+
+	monkeypatch.setenv('CHECKIN_PROXY_URL', 'http://127.0.0.1:7890')
+	monkeypatch.setenv(
+		'XINGCHI_ACCOUNTS',
+		json.dumps([{'name': '星驰主号', 'auth_token': 'xc-token', 'refresh_token': 'xc-refresh'}]),
+	)
+	store = xingchi.StateStore(tmp_path / 'xingchi.enc', Fernet.generate_key().decode())
+	monkeypatch.setattr(xingchi, 'state_store', lambda: store)
+	seen_kwargs = []
+	real_client = httpx.Client
+
+	def fake_client(**kwargs):
+		seen_kwargs.append(kwargs)
+		return real_client(
+			transport=httpx.MockTransport(
+				lambda req: httpx.Response(200, json={'code': 0, 'data': {'enabled': True, 'claimed_today': True}})
+			)
+		)
+
+	monkeypatch.setattr(xingchi.httpx, 'Client', fake_client)
+	lines, failed = app.run_accounts()
+	assert not failed
+	assert lines == ['[完成] xingchi · XINGCHI_ACCOUNTS[1] · 星驰主号：今日已签到（服务端确认）']
+	assert len(seen_kwargs) == 1
+	assert seen_kwargs[0]['trust_env'] is False
+	assert 'proxy' not in seen_kwargs[0]

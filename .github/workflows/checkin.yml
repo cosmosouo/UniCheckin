@@ -1,8 +1,5 @@
-name: 星驰自动签到
+name: 星驰自动签到（仅手动）
 on:
-  schedule:
-    # 每日两次：北京时间 12:00（UTC 04:00）与 00:00（UTC 16:00）
-    - cron: '0 4,16 * * *'
   workflow_dispatch:
     inputs:
       validate_only:
@@ -15,7 +12,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: anyrouter-checkin
+  group: agentrouter-signin
   cancel-in-progress: false
 
 jobs:
@@ -50,9 +47,7 @@ jobs:
 
   xingchi:
     name: 星驰专用签到
-    if: >-
-      ${{ (github.event_name != 'workflow_dispatch' || !inputs.validate_only) &&
-          (github.event_name != 'schedule' || vars.CHECKIN_SCHEDULE_ENABLED != 'false') }}
+    if: ${{ github.event_name == 'workflow_dispatch' && !inputs.validate_only }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     env:

@@ -13,6 +13,7 @@ import httpx
 from dotenv import load_dotenv
 
 import agentrouter_signin as agentrouter
+import xingchi_checkin as xingchi
 from utils.newapi import (
 	NEW_API_AUTH_REFRESH_PATH,
 	NEW_API_REFRESH_COOKIE_NAME,
@@ -468,6 +469,22 @@ def run_accounts(*, scheduled=False, transport=None, details_out: list[dict[str,
 
 	lines, seen = [], set()
 	failed = False
+	if os.getenv('XINGCHI_ACCOUNTS', '').strip():
+		if scheduled and os.getenv('CHECKIN_SCHEDULE_ENABLED', '').strip().lower() == 'false':
+			lines.append('[跳过] xingchi · XINGCHI_ACCOUNTS：该站点已暂停定时运行。')
+			record('xingchi', xingchi.API_ORIGIN, '', 'skipped', '该站点已暂停定时运行。')
+		else:
+			http_factory = (
+				(lambda: httpx.Client(transport=transport, timeout=httpx.Timeout(30, connect=10), trust_env=False))
+				if transport is not None
+				else None
+			)
+			xingchi_results = xingchi.run_configured_accounts(http_factory=http_factory)
+			lines.extend(xingchi.format_xingchi_lines(xingchi_results, prefix='xingchi · XINGCHI_ACCOUNTS'))
+			for result in xingchi_results:
+				if result['status'] == 'failed':
+					failed = True
+				record('xingchi', xingchi.API_ORIGIN, result['name'], result['status'], result['message'])
 	try:
 		definitions = read_config('PROVIDERS', dict)
 	except CheckinError as error:
@@ -574,7 +591,7 @@ def main(argv=None):
 	run_url = run_url_from_env()
 	if not lines:
 		message = (
-			'未配置账号，请设置 ANYROUTER_ACCOUNTS、AGENTROUTER_ACCOUNTS、AGENTROUTER_ORG_ACCOUNTS、'
+			'未配置账号，请设置 XINGCHI_ACCOUNTS、ANYROUTER_ACCOUNTS、AGENTROUTER_ACCOUNTS、AGENTROUTER_ORG_ACCOUNTS、'
 			'ANYROUTER_TOP_ACCOUNTS、HAJIMINBLD_ACCOUNTS、OPENASTRA_ACCOUNTS 或 ARCABOX_ACCOUNTS。'
 		)
 		print(message)

@@ -18,6 +18,7 @@ from dotenv import load_dotenv
 from utils.report import failure_export_hint, run_url_from_env, write_checkin_report
 
 API_BASE = 'https://api.xingchiapi.com/api/v1'
+API_ORIGIN = 'https://api.xingchiapi.com'
 STATUS_PATH = '/user/checkin?timezone=Asia%2FShanghai'
 ROOT = Path(__file__).resolve().parent
 
@@ -53,9 +54,9 @@ def token_metadata(access):
 		payload = json.loads(base64.urlsafe_b64decode(part + '=' * (-len(part) % 4)))
 		if not isinstance(payload, dict):
 			return {}
-		metadata = {'subject': str(payload.get('sub') or payload.get('user_id') or '')}
+		metadata: dict[str, str | float | int] = {'subject': str(payload.get('sub') or payload.get('user_id') or '')}
 		expiry = payload.get('exp')
-		if type(expiry) in (int, float) and math.isfinite(expiry):
+		if isinstance(expiry, (int, float)) and not isinstance(expiry, bool) and math.isfinite(expiry):
 			metadata['expires_at'] = expiry
 		return metadata
 	except (ValueError, IndexError, TypeError, UnicodeError):
@@ -70,7 +71,7 @@ def parse_accounts(raw):
 	if not isinstance(items, list) or not 1 <= len(items) <= 100:
 		raise XingchiError('XINGCHI_ACCOUNTS 必须是包含 1–100 个账号的 JSON 数组。')
 	accounts = []
-	seen_tokens = set()
+	seen_tokens: set[str] = set()
 	for index, item in enumerate(items, 1):
 		if not isinstance(item, dict):
 			raise XingchiError(f'第 {index} 个星驰账号必须是对象。')
@@ -136,7 +137,7 @@ class StateStore:
 
 
 def state_store():
-	key = os.environ.get('XINGCHI_STATE_KEY', '').strip()
+	key: str | bytes = os.environ.get('XINGCHI_STATE_KEY', '').strip()
 	if not key:
 		if os.environ.get('GITHUB_ACTIONS'):
 			raise XingchiError('请配置 XINGCHI_STATE_KEY 仓库密钥，以保存续期后的登录凭据。')
@@ -299,6 +300,23 @@ class XingchiClient:
 		return result
 
 
+def format_xingchi_lines(results, *, prefix=''):
+	status_labels = {'success': '完成', 'skipped': '跳过', 'failed': '失败', 'query': '查询'}
+	lines = []
+	for index, result in enumerate(results, 1):
+		status_text = status_labels.get(result['status'], result['status'])
+		if prefix:
+			label = (
+				f'{prefix} · {result["name"]}'
+				if result['name'] == '星驰配置'
+				else f'{prefix}[{index}] · {result["name"]}'
+			)
+		else:
+			label = result['name']
+		lines.append(f'[{status_text}] {label}：{result["message"]}')
+	return lines
+
+
 def run_accounts(accounts, store, *, query_only=False, http_factory=None):
 	results = []
 	for account in accounts:
@@ -316,6 +334,19 @@ def run_accounts(accounts, store, *, query_only=False, http_factory=None):
 			}
 		results.append(result)
 	return results
+
+
+def run_configured_accounts(*, query_only=False, http_factory=None):
+	raw = os.environ.get('XINGCHI_ACCOUNTS', '').strip()
+	if not raw:
+		return []
+	try:
+		accounts = parse_accounts(raw)
+		return run_accounts(accounts, state_store(), query_only=query_only, http_factory=http_factory)
+	except XingchiError as error:
+		return [{'name': '星驰配置', 'status': 'failed', 'message': str(error)}]
+	except Exception:
+		return [{'name': '星驰配置', 'status': 'failed', 'message': '星驰执行异常，未确认签到，请检查配置和站点状态。'}]
 
 
 def main(argv=None):
@@ -337,7 +368,7 @@ def main(argv=None):
 	details = [
 		{
 			'provider': 'xingchi',
-			'domain': 'https://api.xingchiapi.com',
+			'domain': API_ORIGIN,
 			'account': result['name'],
 			'status': result['status'],
 			'message': result['message'],

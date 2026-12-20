@@ -49,9 +49,7 @@ uv run python -c "from cryptography.fernet import Fernet; print(Fernet.generate_
 
 ## 3. 手动验证与通知
 
-打开 **Actions → 星驰自动签到 → Run workflow**，保持 `validate_only` 不勾选。
-
-“星驰专用签到”作业通过仓库中配置的 Telegram、邮箱等渠道发送结果。
+日常定时签到由 **Actions → 多平台自动签到（星驰、AgentRouter、New API、One API）** 统一执行，并将星驰与其余站点汇总到同一条 Telegram 通知中。如需单独手动触发或验证星驰模块，可打开 **Actions → 星驰自动签到（仅手动） → Run workflow**，保持 `validate_only` 不勾选。
 
 勾选 `validate_only` 只安装依赖并运行离线测试，不读取账号 Secrets、不续期、不发送签到请求或通知。部署测试通过不代表真实账号签到通过。
 
@@ -61,9 +59,9 @@ uv run python -c "from cryptography.fernet import Fernet; print(Fernet.generate_
 
 ## 4. 开启定时任务
 
-手动确认真实签到成功后，打开 **Settings → Secrets and variables → Actions → Variables**，将 `CHECKIN_SCHEDULE_ENABLED` 改为 `true`。
+手动确认真实签到成功后，打开 **Settings → Secrets and variables → Actions → Variables**，确认 `MULTI_CHECKIN_SCHEDULE_ENABLED` 与 `CHECKIN_SCHEDULE_ENABLED` 均为 `true`（或未设为 `false`）。
 
-工作流每天在北京时间 00:00 和 12:00 调度。已领取时只查询。设为 `false` 暂停定时任务，手动运行仍可使用。
+统一工作流每天在北京时间 00:00 和 12:00 调度。已领取时只查询。将 `CHECKIN_SCHEDULE_ENABLED` 设为 `false` 可在统一调度中仅跳过星驰，手动运行仍可使用。
 
 ## 会话失效与缓存重置
 

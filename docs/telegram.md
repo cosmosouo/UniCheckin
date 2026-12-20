@@ -53,6 +53,6 @@ except Exception:
 1. 保存两个 Secret。
 2. 打开 Actions → **Telegram 通知测试** → Run workflow。
 3. 确认 Telegram 中收到“APIauto-checkin · 通知测试”。此任务不会运行任何站点的签到。
-4. **星驰自动签到** 每次运行都会推送结果，包括领取成功、已领取和失败。
+4. **多平台自动签到（星驰、AgentRouter、New API、One API）** 每次定时运行会将星驰与其余多平台账号的签到结果汇总为一条通知推送（超长时自动安全分段）。
 
 常见错误：Token 错误或已撤销；Chat ID 填成机器人用户名；未给机器人发送 `/start`；机器人被屏蔽；群组或频道没有相应权限。
