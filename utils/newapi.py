@@ -2,12 +2,14 @@
 
 from dataclasses import dataclass
 from datetime import date
+from decimal import Decimal
 from typing import Literal
 
 import httpx
 
 NEW_API_AUTH_REFRESH_PATH = '/api/user/auth/refresh'
 NEW_API_REFRESH_COOKIE_NAME = 'new_api_refresh'
+DEFAULT_QUOTA_PER_UNIT = 500_000
 
 
 @dataclass(frozen=True)
@@ -92,6 +94,26 @@ def _read_award(payload: dict) -> tuple[str, int] | None:
 	return None
 
 
+def read_quota_per_unit(client: httpx.Client, domain: str) -> int | None:
+	"""Read a site's public quota display scale without blocking check-in."""
+	try:
+		response = client.get(domain.rstrip('/') + '/api/status', headers={'Accept': 'application/json'})
+	except httpx.RequestError:
+		return None
+	payload, _ = _read_response(response)
+	if payload is None:
+		return None
+	data = payload.get('data')
+	unit = data.get('quota_per_unit') if isinstance(data, dict) else None
+	return unit if type(unit) is int and unit > 0 else None
+
+
+def format_quota_award(quota: int, quota_per_unit: int | None) -> str:
+	"""Render the quota in the same unit as the site's dashboard."""
+	value = Decimal(quota) / (quota_per_unit or DEFAULT_QUOTA_PER_UNIT)
+	return format(value, 'f').rstrip('0').rstrip('.') if value % 1 else format(value, '.0f')
+
+
 def exchange_refresh_cookie(client: httpx.Client, provider_domain: str) -> tuple[str | None, str]:
 	"""Exchange a New API v1.0 new_api_refresh cookie for a short-lived Bearer access token."""
 	domain = provider_domain.rstrip('/')
@@ -116,7 +138,9 @@ def exchange_refresh_cookie(client: httpx.Client, provider_domain: str) -> tuple
 	return access_token.strip(), ''
 
 
-def execute_new_api_checkin(client: httpx.Client, url: str, headers: dict) -> CheckinResult:
+def execute_new_api_checkin(
+	client: httpx.Client, url: str, headers: dict, *, quota_per_unit: int | None = None
+) -> CheckinResult:
 	"""Check status before writing and reconcile an uncertain write with one read."""
 	headers = {**headers, 'Accept': 'application/json'}
 	checked, reason = _read_status(client, url, headers)
@@ -137,7 +161,9 @@ def execute_new_api_checkin(client: httpx.Client, url: str, headers: dict) -> Ch
 			award = _read_award(payload)
 			if award is not None:
 				day, quota = award
-				return CheckinResult('awarded', f'{day} 签到成功，获得 {quota} 额度')
+				origin = str(httpx.URL(url).copy_with(path='/', query=None, fragment=None)).rstrip('/')
+				unit = quota_per_unit or read_quota_per_unit(client, origin)
+				return CheckinResult('awarded', f'{day} 签到成功，获得 {format_quota_award(quota, unit)} 额度')
 			reason = '提交响应缺少有效的签到日期或奖励'
 		# These responses explicitly deny the write or require a user action.
 		if reason.startswith('站点未启用'):

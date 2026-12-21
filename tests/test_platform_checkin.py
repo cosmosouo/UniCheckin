@@ -69,6 +69,8 @@ def test_multiple_accounts_use_separate_clients_and_domains(monkeypatch):
 
 	def handle(request):
 		calls.append((request.url.host, request.method, request.url.path))
+		if request.url.path == '/api/status':
+			return ok({'quota_per_unit': 1})
 		if request.url.host == 'panel.example':
 			assert request.headers['authorization'] == 'third' and 'cookie' not in request.headers
 			return httpx.Response(200, json={'ret': 1})
@@ -83,10 +85,11 @@ def test_multiple_accounts_use_separate_clients_and_domains(monkeypatch):
 		return status(True)
 
 	lines, failed = app.run_accounts(transport=httpx.MockTransport(handle))
-	assert not failed and len(lines) == 3 and '7' in lines[0] and '今日已签到' in lines[1]
+	assert not failed and len(lines) == 3 and '获得 7 额度' in lines[0] and '今日已签到' in lines[1]
 	assert calls == [
 		('anyrouter.top', 'GET', app.NEW_PATH),
 		('anyrouter.top', 'POST', app.NEW_PATH),
+		('anyrouter.top', 'GET', '/api/status'),
 		('anyrouter.top', 'GET', app.NEW_PATH),
 		('panel.example', 'POST', '/dashboard/daily'),
 	]
@@ -718,16 +721,34 @@ def test_openastra_account_secret_checks_in(monkeypatch):
 
 	def handle(request):
 		calls.append((request.url.host, request.method, request.url.path, request.headers.get('authorization')))
+		if request.url.path == '/api/status':
+			return ok({'quota_per_unit': 500_000})
+		if request.method == 'GET':
+			return status(False)
+		return ok({'checkin_date': '2026-12-18', 'quota_awarded': 438596})
+
+	lines, failed = app.run_accounts(transport=httpx.MockTransport(handle))
+	assert not failed and lines[0].startswith('[完成]') and '获得 0.877192 额度' in lines[0]
+	assert calls == [
+		('www.openastra.cloud', 'GET', '/api/user/checkin', 'Bearer pat'),
+		('www.openastra.cloud', 'POST', '/api/user/checkin', 'Bearer pat'),
+		('www.openastra.cloud', 'GET', '/api/status', None),
+	]
+
+
+def test_newapi_status_failure_keeps_raw_quota_fallback(monkeypatch):
+	config(monkeypatch, [{'token': 'pat'}])
+
+	def handle(request):
+		if request.url.path == '/api/status':
+			return httpx.Response(403)
 		if request.method == 'GET':
 			return status(False)
 		return ok({'checkin_date': '2026-12-18', 'quota_awarded': 1000})
 
 	lines, failed = app.run_accounts(transport=httpx.MockTransport(handle))
-	assert not failed and lines[0].startswith('[完成]') and '1000' in lines[0]
-	assert calls == [
-		('www.openastra.cloud', 'GET', '/api/user/checkin', 'Bearer pat'),
-		('www.openastra.cloud', 'POST', '/api/user/checkin', 'Bearer pat'),
-	]
+	assert not failed
+	assert '获得 0.002 额度' in lines[0]
 
 
 def test_arcabox_password_login_checks_in(monkeypatch):
