@@ -5,6 +5,7 @@
 ## 核心特性
 
 - **统一调度与单条通知**：单工作流 `agentrouter-signin.yml` 按北京时间 `00:00` 与 `12:00` 自动调度，统一运行星驰与全部多平台账号并合并发送一条汇总通知（Telegram 超长自动安全分段）。
+- **签到奖励与余额同条展示**：签到成功后，New API / One API 读取 `/api/user/self` 的剩余额度，Sub2API（方舟Ai、星驰）读取 `/api/v1/auth/me` 的账户余额，AgentRouter 读取用户资料余额；通知中同时显示“签到奖励 / 当前余额”，余额查询失败不会影响签到结果。
 - **多种协议与认证方式**：支持星驰面板令牌自动续期、AgentRouter 退出重登与新会话余额核对、New API v1 面板令牌 / `new_api_refresh` / `session` / 账密登录、One API 与 Sub2API 签到协议，以及自定义 `PROVIDERS`。
 - **按需 WAF 绕过**：内置纯 Python `acw_sc__v2` 求解器（无需浏览器），可选配置 `CLOAKBROWSER_LICENSE_KEY` 启用 CloakBrowser 浏览器回退。
 - **三层按需代理**：支持 `SoftEther VPN`、`Mihomo` 静态节点或订阅、`sing-box` 分享链接与本地 `CHECKIN_PROXY_URL`；仅对需要代理的站点生效，未配置代理时 fail-closed 报错而不静默直连。

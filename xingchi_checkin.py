@@ -20,6 +20,7 @@ from utils.report import failure_export_hint, run_url_from_env, write_checkin_re
 API_BASE = 'https://api.xingchiapi.com/api/v1'
 API_ORIGIN = 'https://api.xingchiapi.com'
 STATUS_PATH = '/user/checkin?timezone=Asia%2FShanghai'
+PROFILE_PATH = '/auth/me'
 ROOT = Path(__file__).resolve().parent
 
 
@@ -258,6 +259,32 @@ class XingchiClient:
 			raise XingchiError('星驰今日领取状态不明确，未确认签到结果。')
 		return status
 
+	def balance(self):
+		try:
+			profile = self.authorized_request('GET', PROFILE_PATH)
+		except XingchiError:
+			return ''
+		value = profile.get('balance') if isinstance(profile, dict) else None
+		if isinstance(value, bool) or not isinstance(value, (int, float, str)):
+			return ''
+		try:
+			balance = Decimal(str(value))
+		except InvalidOperation:
+			return ''
+		if not balance.is_finite() or balance < 0:
+			return ''
+		return f'${balance:.2f}'
+
+	def attach_balance(self, result):
+		if result['status'] not in ('success', 'query'):
+			return result
+		balance = self.balance()
+		if not balance:
+			return result
+		message = result['message'].rstrip().rstrip('。.!！?？')
+		result['message'] = f'{message}，当前余额 {balance}。'
+		return result
+
 	def checkin(self, *, query_only=False):
 		expiry = self.state.get('expires_at', 0)
 		if not self.state.get('access') or (expiry and expiry <= self.now() + 120):
@@ -272,7 +299,7 @@ class XingchiClient:
 		elif not status['claimed_today']:
 			if query_only:
 				result.update(status='query', message='今日尚未签到（仅查询，未提交领取）。')
-				return result
+				return self.attach_balance(result)
 			claimed = None
 			claim_error = None
 			try:
@@ -297,7 +324,7 @@ class XingchiClient:
 				pass
 		if result['status'] == 'success' and not self.state.get('refresh'):
 			result['message'] += ' 未配置刷新令牌，访问令牌过期后需手动更新。'
-		return result
+		return self.attach_balance(result)
 
 
 def format_xingchi_lines(results, *, prefix=''):

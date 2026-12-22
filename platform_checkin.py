@@ -19,10 +19,11 @@ from utils.newapi import (
 	NEW_API_REFRESH_COOKIE_NAME,
 	exchange_refresh_cookie,
 	execute_new_api_checkin,
+	read_quota_balance,
 )
 from utils.proxy import get_proxy_server
 from utils.report import failure_export_hint, run_url_from_env, write_checkin_report
-from utils.sub2api import Sub2ApiError, execute_sub2api_checkin, login_sub2api
+from utils.sub2api import Sub2ApiError, execute_sub2api_checkin, login_sub2api, read_sub2api_balance
 from utils.waf import BROWSER_ACCEPT_LANGUAGE, BROWSER_USER_AGENT, WafError, fetch_waf_cookies
 
 NEW_PATH = '/api/user/checkin'
@@ -83,6 +84,12 @@ def endpoint(path):
 	if any(c.isspace() or not c.isprintable() for c in path) or '#' in path:
 		raise CheckinError('接口路径格式无效。')
 	return path
+
+
+def append_balance(message: str, balance: str | None) -> str:
+	if not balance:
+		return message
+	return f'{message.rstrip().rstrip("。.!！?？")}，当前余额 {balance}。'
 
 
 @dataclass(frozen=True)
@@ -346,11 +353,15 @@ def check_sub2api_account(client, site, auth):
 		result = execute_sub2api_checkin(client, site.domain, token)
 	except Sub2ApiError as error:
 		raise CheckinError(str(error)) from None
+	message = result.message
+	if result.state != 'skipped' and result.success:
+		balance = read_sub2api_balance(client, site.domain, token)
+		message = append_balance(message, f'${balance}' if balance else None)
 	if result.state == 'skipped':
-		raise CheckinSkipped(result.message)
+		raise CheckinSkipped(message)
 	if not result.success:
-		raise CheckinError(result.message)
-	return result.message
+		raise CheckinError(message)
+	return message
 
 
 def check_account(client, site, auth):
@@ -433,7 +444,16 @@ def check_account(client, site, auth):
 		actual = agentrouter.user_id(profile, '账号资料')
 		if identifier and identifier != actual:
 			raise CheckinError('站点返回的账号与配置不符。')
-		return '站点已确认账号访问，奖励以站点记录为准。'
+		message = '站点已确认账号访问，奖励以站点记录为准。'
+		if site.name in ('agentrouter', 'agentrouter-org'):
+			quota = profile.get('quota') if isinstance(profile, dict) else None
+			if type(quota) is int and quota >= 0:
+				try:
+					unit = agentrouter.site_quota_unit(client)
+				except agentrouter.AgentRouterError:
+					unit = None
+				message = f'站点已确认账号访问，{agentrouter.format_balance(quota, unit)}，奖励以站点记录为准。'
+		return message
 	if site.signin is None:
 		raise CheckinError('缺少签到接口路径。')
 	url = site.domain + site.signin
@@ -443,8 +463,13 @@ def check_account(client, site, auth):
 			raise CheckinSkipped(result.message)
 		if not result.success:
 			raise CheckinError(result.message)
-		return result.message
-	return legacy_checkin(client, url, headers)
+		message = result.message
+		unit = result.quota_per_unit
+	else:
+		message = legacy_checkin(client, url, headers)
+		unit = None
+	balance = read_quota_balance(client, site.domain, headers, quota_per_unit=unit)
+	return append_balance(message, balance)
 
 
 def read_config(key, expected):

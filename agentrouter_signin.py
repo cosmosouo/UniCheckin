@@ -122,6 +122,12 @@ def user_id(profile, phase: str) -> str:
 	return value
 
 
+def format_balance(quota: int, quota_unit: int | None) -> str:
+	if quota_unit is None:
+		return f'当前额度 {quota}'
+	return f'当前余额 ${Decimal(quota) / quota_unit:.2f}'
+
+
 def login(client: httpx.Client, account: Account, phase: str) -> str:
 	profile = request_data(
 		client, 'POST', '/api/user/login', phase, json={'username': account.username, 'password': account.password}
@@ -147,9 +153,7 @@ def signin_account(client: httpx.Client, account: Account, quota_unit: int | Non
 	quota = profile.get('quota')
 	if type(quota) is not int:
 		return '已完成退出重登并确认新会话，站点未返回余额。'
-	if quota_unit is None:
-		return f'已完成退出重登并确认新会话，当前额度 {quota}。'
-	return f'已完成退出重登并确认新会话，当前余额 ${Decimal(quota) / quota_unit:.2f}。'
+	return f'已完成退出重登并确认新会话，{format_balance(quota, quota_unit)}。'
 
 
 def main(argv=None) -> int:

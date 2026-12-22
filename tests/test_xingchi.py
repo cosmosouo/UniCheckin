@@ -33,12 +33,14 @@ def store(tmp_path):
 	return xc.StateStore(tmp_path / 'state.enc', Fernet.generate_key())
 
 
-def client_for(account, store, *responses):
+def client_for(account, store, *responses, balance=None):
 	calls = []
 	remaining = list(responses)
 
 	def handler(request):
 		calls.append(request)
+		if request.url.path == '/api/v1/auth/me':
+			return response({'balance': balance} if balance is not None else {})
 		if not remaining:
 			raise AssertionError('Unexpected request')
 		value = remaining.pop(0)
@@ -81,7 +83,14 @@ def test_names_cannot_print_other_accounts_tokens():
 def test_already_claimed_never_posts(account, store):
 	client, calls = client_for(account, store, response(status(True)))
 	assert client.checkin()['status'] == 'success'
-	assert [request.method for request in calls] == ['GET']
+	assert [request.method for request in calls] == ['GET', 'GET']
+
+
+def test_success_reports_current_balance(account, store):
+	client, _ = client_for(account, store, response(status(True)), balance=12.34)
+	result = client.checkin()
+	assert result['status'] == 'success'
+	assert '当前余额 $12.34' in result['message']
 
 
 def test_disabled_is_skipped_without_claim(account, store):
@@ -93,7 +102,7 @@ def test_disabled_is_skipped_without_claim(account, store):
 def test_query_does_not_claim(account, store):
 	client, calls = client_for(account, store, response(status()))
 	assert client.checkin(query_only=True)['status'] == 'query'
-	assert [request.method for request in calls] == ['GET']
+	assert [request.method for request in calls] == ['GET', 'GET']
 
 
 def test_claim_always_reads_status_after_post(account, store):
@@ -103,7 +112,7 @@ def test_claim_always_reads_status_after_post(account, store):
 	result = client.checkin()
 	assert result['status'] == 'success'
 	assert '$0.10' in result['message']
-	assert [request.method for request in calls] == ['GET', 'POST', 'GET']
+	assert [request.method for request in calls] == ['GET', 'POST', 'GET', 'GET']
 	assert calls[1].content == b''
 
 
@@ -121,7 +130,7 @@ def test_timeout_after_claim_reads_status_without_reposting(account, store):
 		account, store, response(status()), httpx.ReadTimeout('PRIVATE_TOKEN'), response(status(True))
 	)
 	assert client.checkin()['status'] == 'success'
-	assert [request.method for request in calls] == ['GET', 'POST', 'GET']
+	assert [request.method for request in calls] == ['GET', 'POST', 'GET', 'GET']
 
 
 def test_unconfirmed_timeout_fails_without_echoing_error(account, store):
@@ -143,7 +152,7 @@ def test_duplicate_claim_requires_readback(account, store):
 		response(status(True)),
 	)
 	assert client.checkin()['status'] == 'success'
-	assert len(calls) == 3
+	assert len(calls) == 4
 
 
 def test_failed_readback_does_not_repeat_claim(account, store):
@@ -198,7 +207,7 @@ def test_refresh_only_configuration(store):
 		account, store, response({'access_token': jwt(), 'refresh_token': 'ROTATED_REFRESH'}), response(status(True))
 	)
 	assert client.checkin()['status'] == 'success'
-	assert len(calls) == 2
+	assert len(calls) == 3
 
 
 def test_401_refreshes_once(account, store):

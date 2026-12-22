@@ -9,6 +9,7 @@ import httpx
 SUB2API_LOGIN_PATH = '/api/v1/auth/login'
 SUB2API_CHECKIN_PATH = '/api/v1/user/checkin'
 SUB2API_STATUS_PATH = '/api/v1/user/checkin?timezone=Asia%2FShanghai'
+SUB2API_PROFILE_PATH = '/api/v1/auth/me'
 SUB2API_UI_HEADER = 'X-User-UI-Request'
 
 
@@ -177,6 +178,26 @@ def _format_reward(value: object) -> str:
 	else:
 		text += '.00'
 	return text
+
+
+def read_sub2api_balance(client: httpx.Client, domain: str, token: str) -> str | None:
+	"""Read the wallet balance without blocking check-in."""
+	origin = _origin(domain)
+	headers = {
+		'Accept': 'application/json',
+		'Authorization': f'Bearer {token}',
+		SUB2API_UI_HEADER: '1',
+		'Referer': f'{origin}/dashboard',
+	}
+	try:
+		status, payload = _call_api(client, 'GET', domain + SUB2API_PROFILE_PATH, headers=headers)
+	except Sub2ApiError:
+		return None
+	ok, data = _api_data(status, payload)
+	if not ok or not isinstance(data, dict):
+		return None
+	balance = _format_reward(data.get('balance'))
+	return balance or None
 
 
 def _format_number(value: object) -> str:

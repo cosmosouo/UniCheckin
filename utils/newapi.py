@@ -9,6 +9,7 @@ import httpx
 
 NEW_API_AUTH_REFRESH_PATH = '/api/user/auth/refresh'
 NEW_API_REFRESH_COOKIE_NAME = 'new_api_refresh'
+NEW_API_PROFILE_PATH = '/api/user/self'
 DEFAULT_QUOTA_PER_UNIT = 500_000
 
 
@@ -16,6 +17,7 @@ DEFAULT_QUOTA_PER_UNIT = 500_000
 class CheckinResult:
 	state: Literal['awarded', 'already_checked', 'confirmed', 'skipped', 'failed']
 	message: str
+	quota_per_unit: int | None = None
 
 	@property
 	def success(self) -> bool:
@@ -114,6 +116,31 @@ def format_quota_award(quota: int, quota_per_unit: int | None) -> str:
 	return format(value, 'f').rstrip('0').rstrip('.') if value % 1 else format(value, '.0f')
 
 
+def read_quota_balance(
+	client: httpx.Client, domain: str, headers: dict, *, quota_per_unit: int | None = None
+) -> str | None:
+	"""Read the account's remaining quota without blocking check-in."""
+	try:
+		response = client.get(
+			domain.rstrip('/') + NEW_API_PROFILE_PATH,
+			headers={**headers, 'Accept': 'application/json'},
+		)
+	except httpx.RequestError:
+		return None
+	payload, _ = _read_response(response)
+	if payload is None:
+		return None
+	data = payload.get('data')
+	if not isinstance(data, dict):
+		return None
+	quota = data.get('quota')
+	if type(quota) is not int:
+		quota = data.get('remain_quota')
+	if type(quota) is not int or quota < 0:
+		return None
+	return format_quota_award(quota, quota_per_unit or read_quota_per_unit(client, domain))
+
+
 def exchange_refresh_cookie(client: httpx.Client, provider_domain: str) -> tuple[str | None, str]:
 	"""Exchange a New API v1.0 new_api_refresh cookie for a short-lived Bearer access token."""
 	domain = provider_domain.rstrip('/')
@@ -163,7 +190,11 @@ def execute_new_api_checkin(
 				day, quota = award
 				origin = str(httpx.URL(url).copy_with(path='/', query=None, fragment=None)).rstrip('/')
 				unit = quota_per_unit or read_quota_per_unit(client, origin)
-				return CheckinResult('awarded', f'{day} 签到成功，获得 {format_quota_award(quota, unit)} 额度')
+				return CheckinResult(
+					'awarded',
+					f'{day} 签到成功，获得 {format_quota_award(quota, unit)} 额度',
+					quota_per_unit=unit,
+				)
 			reason = '提交响应缺少有效的签到日期或奖励'
 		# These responses explicitly deny the write or require a user action.
 		if reason.startswith('站点未启用'):

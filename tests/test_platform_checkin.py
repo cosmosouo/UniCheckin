@@ -74,6 +74,11 @@ def test_multiple_accounts_use_separate_clients_and_domains(monkeypatch):
 		if request.url.host == 'panel.example':
 			assert request.headers['authorization'] == 'third' and 'cookie' not in request.headers
 			return httpx.Response(200, json={'ret': 1})
+		if request.url.path == '/api/user/self':
+			if 'authorization' in request.headers:
+				assert request.headers['authorization'] == 'Bearer first-pat'
+				return ok({'quota': 42})
+			return ok({'quota': 7})
 		if 'authorization' in request.headers:
 			assert request.headers['authorization'] == 'Bearer first-pat' and 'cookie' not in request.headers
 			resp = status(False) if request.method == 'GET' else ok({'checkin_date': '2026-12-09', 'quota_awarded': 7})
@@ -90,8 +95,12 @@ def test_multiple_accounts_use_separate_clients_and_domains(monkeypatch):
 		('anyrouter.top', 'GET', app.NEW_PATH),
 		('anyrouter.top', 'POST', app.NEW_PATH),
 		('anyrouter.top', 'GET', '/api/status'),
+		('anyrouter.top', 'GET', '/api/user/self'),
 		('anyrouter.top', 'GET', app.NEW_PATH),
+		('anyrouter.top', 'GET', '/api/user/self'),
+		('anyrouter.top', 'GET', '/api/status'),
 		('panel.example', 'POST', '/dashboard/daily'),
+		('panel.example', 'GET', '/dashboard/api/user/self'),
 	]
 
 
@@ -106,7 +115,7 @@ def test_uncertain_post_only_rechecks_status(monkeypatch):
 		return status(len(calls) == 3)
 
 	lines, failed = app.run_accounts(transport=httpx.MockTransport(handle))
-	assert calls == ['GET', 'POST', 'GET'] and not failed and '已确认今日签到' in lines[0]
+	assert calls == ['GET', 'POST', 'GET', 'GET'] and not failed and '已确认今日签到' in lines[0]
 
 
 @pytest.mark.parametrize(
@@ -196,6 +205,8 @@ def test_fork_requires_a_business_result(monkeypatch, payload, success):
 	)
 
 	def handle(request):
+		if request.method == 'GET' and request.url.path == '/api/user/self':
+			return ok({})
 		assert request.method == 'POST' and request.url.path == '/api/user/sign_in'
 		return httpx.Response(200, json=payload)
 
@@ -331,9 +342,32 @@ def test_direct_agentrouter_does_not_follow_login_redirect(monkeypatch):
 	assert failed and 'HTTP 302' in lines[0] and calls == ['https://ps.air-outer.com/api/user/self']
 
 
+def test_agentrouter_token_profile_reports_balance(monkeypatch):
+	config(monkeypatch, [{'provider': 'agentrouter', 'token': 'pat'}])
+	calls = []
+
+	def handle(request):
+		calls.append((request.url.path, request.headers.get('authorization')))
+		if request.url.path == '/api/user/self':
+			return ok({'id': 7, 'quota': 1_250_000})
+		if request.url.path == '/api/status':
+			return ok({'quota_per_unit': 500_000, 'turnstile_check': False})
+		return httpx.Response(404)
+
+	lines, failed = app.run_accounts(transport=httpx.MockTransport(handle))
+	assert not failed and '当前余额 $2.50' in lines[0] and '奖励以站点记录为准' in lines[0]
+	assert calls == [
+		('/api/user/self', 'Bearer pat'),
+		('/api/status', None),
+	]
+
+
 @pytest.mark.parametrize(
 	('provider', 'manual_hosts'),
-	[('agentrouter', ['ps.air-outer.com', 'anyrouter.top']), ('agentrouter-org', ['anyrouter.top'])],
+	[
+		('agentrouter', ['ps.air-outer.com', 'anyrouter.top', 'anyrouter.top']),
+		('agentrouter-org', ['anyrouter.top', 'anyrouter.top']),
+	],
 )
 def test_scheduled_agent_switch_and_manual_run(monkeypatch, provider, manual_hosts):
 	config(monkeypatch, [{'provider': provider, 'token': 'a'}, {'token': 'b'}])
@@ -345,7 +379,7 @@ def test_scheduled_agent_switch_and_manual_run(monkeypatch, provider, manual_hos
 		return ok({'id': 1}) if request.url.path.endswith('/self') else status(True)
 
 	transport = httpx.MockTransport(handle)
-	assert not app.run_accounts(scheduled=True, transport=transport)[1] and calls == ['anyrouter.top']
+	assert not app.run_accounts(scheduled=True, transport=transport)[1] and calls == ['anyrouter.top', 'anyrouter.top']
 	calls.clear()
 	_, failed = app.run_accounts(transport=transport)
 	assert calls == manual_hosts and failed == (provider == 'agentrouter-org')
@@ -413,6 +447,12 @@ def test_new_api_refresh_cookie_exchanges_for_bearer_and_omits_user_header(monke
 			assert request.headers['referer'] == 'https://anyrouter.top/'
 			assert 'new_api_refresh=sid.secret' in request.headers.get('cookie', '')
 			return ok({'access_token': 'jwt_refreshed', 'user': {'id': 99}})
+		if request.url.path == '/api/user/self':
+			assert request.headers['authorization'] == 'Bearer jwt_refreshed'
+			assert 'new-api-user' not in request.headers
+			return ok({'quota': 50})
+		if request.url.path == '/api/status':
+			return ok({'quota_per_unit': 1})
 		assert request.url.path == app.NEW_PATH
 		assert request.headers['authorization'] == 'Bearer jwt_refreshed'
 		assert 'new-api-user' not in request.headers
@@ -421,7 +461,12 @@ def test_new_api_refresh_cookie_exchanges_for_bearer_and_omits_user_header(monke
 
 	lines, failed = app.run_accounts(transport=httpx.MockTransport(handle))
 	assert not failed and '今日已签到' in lines[0]
-	assert calls == [('POST', '/api/user/auth/refresh'), ('GET', app.NEW_PATH)]
+	assert calls == [
+		('POST', '/api/user/auth/refresh'),
+		('GET', app.NEW_PATH),
+		('GET', '/api/user/self'),
+		('GET', '/api/status'),
+	]
 
 
 @pytest.mark.parametrize(
@@ -480,6 +525,9 @@ def test_new_api_v1_password_login_uses_access_token_and_nested_user(monkeypatch
 		if request.url.path == '/api/user/login':
 			assert json.loads(request.content) == {'username': 'alice@example.com', 'password': 'pw'}
 			return ok({'access_token': 'jwt_from_login', 'user': {'id': 99, 'username': 'alice'}})
+		if request.url.path == '/api/user/self':
+			assert request.headers['authorization'] == 'Bearer jwt_from_login'
+			return ok({})
 		assert request.url.path == app.NEW_PATH
 		assert request.headers['authorization'] == 'Bearer jwt_from_login'
 		assert 'new-api-user' not in request.headers
@@ -487,7 +535,7 @@ def test_new_api_v1_password_login_uses_access_token_and_nested_user(monkeypatch
 
 	lines, failed = app.run_accounts(transport=httpx.MockTransport(handle))
 	assert not failed and '今日已签到' in lines[0]
-	assert calls == [('POST', '/api/user/login'), ('GET', app.NEW_PATH)]
+	assert calls == [('POST', '/api/user/login'), ('GET', app.NEW_PATH), ('GET', '/api/user/self')]
 
 
 def test_new_api_v1_password_login_exchanges_refresh_cookie_when_token_omitted(monkeypatch):
@@ -505,6 +553,9 @@ def test_new_api_v1_password_login_exchanges_refresh_cookie_when_token_omitted(m
 		if request.url.path == '/api/user/auth/refresh':
 			assert 'new_api_refresh=sid.v1' in request.headers.get('cookie', '')
 			return ok({'access_token': 'jwt_after_login'})
+		if request.url.path == '/api/user/self':
+			assert request.headers['authorization'] == 'Bearer jwt_after_login'
+			return ok({})
 		assert request.headers['authorization'] == 'Bearer jwt_after_login'
 		assert 'new-api-user' not in request.headers
 		return status(True)
@@ -514,6 +565,7 @@ def test_new_api_v1_password_login_exchanges_refresh_cookie_when_token_omitted(m
 		('POST', '/api/user/login'),
 		('POST', '/api/user/auth/refresh'),
 		('GET', app.NEW_PATH),
+		('GET', '/api/user/self'),
 	]
 
 
@@ -723,6 +775,9 @@ def test_openastra_account_secret_checks_in(monkeypatch):
 		calls.append((request.url.host, request.method, request.url.path, request.headers.get('authorization')))
 		if request.url.path == '/api/status':
 			return ok({'quota_per_unit': 500_000})
+		if request.url.path == '/api/user/self':
+			assert request.headers['authorization'] == 'Bearer pat'
+			return ok({'quota': 1_000_000})
 		if request.method == 'GET':
 			return status(False)
 		return ok({'checkin_date': '2026-12-18', 'quota_awarded': 438596})
@@ -733,7 +788,9 @@ def test_openastra_account_secret_checks_in(monkeypatch):
 		('www.openastra.cloud', 'GET', '/api/user/checkin', 'Bearer pat'),
 		('www.openastra.cloud', 'POST', '/api/user/checkin', 'Bearer pat'),
 		('www.openastra.cloud', 'GET', '/api/status', None),
+		('www.openastra.cloud', 'GET', '/api/user/self', 'Bearer pat'),
 	]
+	assert '当前余额 2' in lines[0]
 
 
 def test_newapi_status_failure_keeps_raw_quota_fallback(monkeypatch):
@@ -766,6 +823,9 @@ def test_arcabox_password_login_checks_in(monkeypatch):
 			assert json.loads(request.content) == {'email': 'user@example.com', 'password': 'secret-password'}
 			assert 'authorization' not in request.headers
 			return sub2api_ok({'access_token': 'arc-token', 'token_type': 'Bearer'})
+		if request.url.path == '/api/v1/auth/me':
+			assert request.headers['authorization'] == 'Bearer arc-token'
+			return sub2api_ok({'balance': 12.5})
 		assert request.headers['authorization'] == 'Bearer arc-token'
 		assert request.headers['x-user-ui-request'] == '1'
 		if request.method == 'GET':
@@ -792,12 +852,13 @@ def test_arcabox_password_login_checks_in(monkeypatch):
 
 	lines, failed = app.run_accounts(transport=httpx.MockTransport(handle))
 	assert not failed and len(lines) == 1
-	assert lines[0].startswith('[完成]') and '$1.50' in lines[0]
+	assert lines[0].startswith('[完成]') and '$1.50' in lines[0] and '当前余额 $12.50' in lines[0]
 	assert 'secret-password' not in lines[0]
 	assert calls == [
 		('arcabox.org', 'POST', '/api/v1/auth/login', None),
 		('arcabox.org', 'GET', '/api/v1/user/checkin', 'Asia/Shanghai'),
 		('arcabox.org', 'POST', '/api/v1/user/checkin', None),
+		('arcabox.org', 'GET', '/api/v1/auth/me', None),
 	]
 
 
@@ -807,6 +868,8 @@ def test_arcabox_token_already_checked_reports_reward(monkeypatch):
 
 	def handle(request):
 		calls.append((request.method, request.url.path))
+		if request.url.path == '/api/v1/auth/me':
+			return sub2api_ok({'balance': 12.5})
 		return sub2api_ok(
 			{
 				'enabled': True,
@@ -819,8 +882,13 @@ def test_arcabox_token_already_checked_reports_reward(monkeypatch):
 
 	lines, failed = app.run_accounts(transport=httpx.MockTransport(handle))
 	assert not failed and len(lines) == 1
-	assert lines[0].startswith('[完成]') and '今日已签到' in lines[0] and '$1.50' in lines[0]
-	assert calls == [('GET', '/api/v1/user/checkin')]
+	assert (
+		lines[0].startswith('[完成]')
+		and '今日已签到' in lines[0]
+		and '$1.50' in lines[0]
+		and '当前余额 $12.50' in lines[0]
+	)
+	assert calls == [('GET', '/api/v1/user/checkin'), ('GET', '/api/v1/auth/me')]
 
 
 @pytest.mark.parametrize(
@@ -899,6 +967,8 @@ def test_arcabox_uncertain_post_rechecks_status(monkeypatch):
 
 	def handle(request):
 		calls.append(request.method)
+		if request.url.path == '/api/v1/auth/me':
+			return sub2api_ok({'balance': 12.5})
 		if request.method == 'POST':
 			raise httpx.ReadTimeout('fixture')
 		checked_in = len(calls) == 3
@@ -913,8 +983,13 @@ def test_arcabox_uncertain_post_rechecks_status(monkeypatch):
 		)
 
 	lines, failed = app.run_accounts(transport=httpx.MockTransport(handle))
-	assert not failed and calls == ['GET', 'POST', 'GET']
-	assert lines[0].startswith('[完成]') and '签到已确认' in lines[0] and '$1.50' in lines[0]
+	assert not failed and calls == ['GET', 'POST', 'GET', 'GET']
+	assert (
+		lines[0].startswith('[完成]')
+		and '签到已确认' in lines[0]
+		and '$1.50' in lines[0]
+		and '当前余额 $12.50' in lines[0]
+	)
 
 
 @pytest.mark.parametrize(
