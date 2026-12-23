@@ -1,11 +1,11 @@
 # UniCheckin
 
-面向多站点的多账号自动签到工具，内置支持星驰、AgentRouter、AnyRouter、Star API、OpenAstra、方舟Ai 与自定义 New API / One API / Sub2API 站点。每日定时统一执行一次汇总签到，并将结果合并推送至 Telegram 及其他已配置通知渠道，同时生成可导出的运行明细报告。
+面向多站点的多账号自动签到工具，内置支持星驰、AgentRouter、AnyRouter、方舟Ai、OmniAi 与自定义 New API / One API / Sub2API 站点。每日定时统一执行一次汇总签到，并将结果合并推送至 Telegram 及其他已配置通知渠道，同时生成可导出的运行明细报告。
 
 ## 核心特性
 
 - **统一调度与单条通知**：单工作流 `agentrouter-signin.yml` 按北京时间 `00:00` 与 `12:00` 自动调度，统一运行星驰与全部多平台账号并合并发送一条汇总通知（Telegram 超长自动安全分段）。
-- **签到奖励与余额同条展示**：签到成功后，New API / One API 读取 `/api/user/self` 的剩余额度，Sub2API（方舟Ai、星驰）读取 `/api/v1/auth/me` 的账户余额，AgentRouter 读取用户资料余额；通知中同时显示“签到奖励 / 当前余额”，余额查询失败不会影响签到结果。
+- **签到奖励与余额同条展示**：签到成功后，New API / One API 读取 `/api/user/self` 的剩余额度，Sub2API（方舟Ai、OmniAi、星驰）读取 `/api/v1/auth/me` 的账户余额，AgentRouter 读取用户资料余额；通知中同时显示“签到奖励 / 当前余额”，余额查询失败不会影响签到结果。
 - **多种协议与认证方式**：支持星驰面板令牌自动续期、AgentRouter 退出重登与新会话余额核对、New API v1 面板令牌 / `new_api_refresh` / `session` / 账密登录、One API 与 Sub2API 签到协议，以及自定义 `PROVIDERS`。
 - **按需 WAF 绕过**：内置纯 Python `acw_sc__v2` 求解器（无需浏览器），可选配置 `CLOAKBROWSER_LICENSE_KEY` 启用 CloakBrowser 浏览器回退。
 - **三层按需代理**：支持 `SoftEther VPN`、`Mihomo` 静态节点或订阅、`sing-box` 分享链接与本地 `CHECKIN_PROXY_URL`；仅对需要代理的站点生效，未配置代理时 fail-closed 报错而不静默直连。
@@ -19,15 +19,14 @@
 | `https://ps.air-outer.com` | `agentrouter` | Profile（退出重登） | `AGENTROUTER_ACCOUNTS` 或 `ANYROUTER_ACCOUNTS` | 否 | 直连入口；支持账密退出重登确认或令牌 / `session` |
 | `https://agentrouter.org` | `agentrouter-org` | Profile（退出重登） | `AGENTROUTER_ORG_ACCOUNTS` 或 `ANYROUTER_ACCOUNTS` | 是 | 默认走代理；GitHub 托管 Runner 直连会遇阿里云滑块验证 |
 | `https://anyrouter.top` | `anyrouter` | New API v1 | `ANYROUTER_TOP_ACCOUNTS` 或 `ANYROUTER_ACCOUNTS` | 否 | 配合 `WAF_BYPASS_ENABLED=true` 自动通过 `acw_sc__v2` 挑战 |
-| `https://api.hajiminbld.xyz/` | `hajiminbld` | New API v1 | `HAJIMINBLD_ACCOUNTS` 或 `ANYROUTER_ACCOUNTS` | 否 | 站点未开启签到时自动记为“跳过”，不计入失败 |
-| `https://www.openastra.cloud/` | `openastra` | New API v1 | `OPENASTRA_ACCOUNTS` 或 `ANYROUTER_ACCOUNTS` | 否 | 需使用 `www.openastra.cloud`（裸域名 TLS 不可用） |
 | `https://arcabox.org/` | `arcabox` | Sub2API | `ARCABOX_ACCOUNTS` 或 `ANYROUTER_ACCOUNTS` | 否 | 推荐邮箱+密码每次重登；需使用裸域名 `arcabox.org` |
+| `https://sub.omniai.cc/` | `omniai` | Sub2API（日历签到） | `OMNIAI_ACCOUNTS` 或 `ANYROUTER_ACCOUNTS` | 否 | 推荐邮箱+密码每次重登；走 `/api/checkin/status` 与 `/api/checkin` |
 
 ## 快速部署（GitHub Actions）
 
 1. **配置账号与通知 Secrets**（**Settings → Secrets and variables → Actions → Secrets**）
    - **星驰**：`XINGCHI_ACCOUNTS`（JSON 数组）与 `XINGCHI_STATE_KEY`（Fernet 密钥）。详见 [星驰配置说明](docs/xingchi.md)。
-   - **多平台账号**：按站点填写 `AGENTROUTER_ACCOUNTS`、`AGENTROUTER_ORG_ACCOUNTS`、`ANYROUTER_TOP_ACCOUNTS`、`HAJIMINBLD_ACCOUNTS`、`OPENASTRA_ACCOUNTS`、`ARCABOX_ACCOUNTS`，或统一写入 `ANYROUTER_ACCOUNTS` 并指定 `provider`；自定义站点通过 `PROVIDERS` 配置。详见 [多平台配置说明](docs/platforms.md)。
+   - **多平台账号**：按站点填写 `AGENTROUTER_ACCOUNTS`、`AGENTROUTER_ORG_ACCOUNTS`、`ANYROUTER_TOP_ACCOUNTS`、`ARCABOX_ACCOUNTS`、`OMNIAI_ACCOUNTS`，或统一写入 `ANYROUTER_ACCOUNTS` 并指定 `provider`；自定义站点通过 `PROVIDERS` 配置。详见 [多平台配置说明](docs/platforms.md)。
    - **通知渠道**：推荐配置 `TELEGRAM_BOT_TOKEN` 与 `TELEGRAM_CHAT_ID`（[Telegram 配置说明](docs/telegram.md)）；同时支持以下全部 9 种渠道并行推送：
      - Telegram：`TELEGRAM_BOT_TOKEN`、`TELEGRAM_CHAT_ID`
      - Email：`EMAIL_USER`、`EMAIL_PASS`、`EMAIL_TO`（可选 `EMAIL_SENDER`、`CUSTOM_SMTP_SERVER`）

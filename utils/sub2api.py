@@ -9,6 +9,8 @@ import httpx
 SUB2API_LOGIN_PATH = '/api/v1/auth/login'
 SUB2API_CHECKIN_PATH = '/api/v1/user/checkin'
 SUB2API_STATUS_PATH = '/api/v1/user/checkin?timezone=Asia%2FShanghai'
+SUB2API_CALENDAR_CHECKIN_PATH = '/api/checkin'
+SUB2API_CALENDAR_STATUS_PATH = '/api/checkin/status'
 SUB2API_PROFILE_PATH = '/api/v1/auth/me'
 SUB2API_UI_HEADER = 'X-User-UI-Request'
 
@@ -94,7 +96,7 @@ def _api_data(status: int, payload: dict) -> tuple[bool, object]:
 
 def _is_disabled_message(message: str) -> bool:
 	lower = message.casefold()
-	return any(term in lower for term in ('not enabled', '未开启', '未启用'))
+	return any(term in lower for term in ('not enabled', 'check-in is paused', '未开启', '未启用', '已暂停'))
 
 
 def login_sub2api(client: httpx.Client, domain: str, email: str, password: str) -> str:
@@ -228,6 +230,18 @@ def _reward_for_date(status: dict) -> str:
 	return ''
 
 
+def _calendar_reward(status: dict) -> str:
+	period_key = status.get('period_key')
+	history = status.get('history')
+	if isinstance(period_key, str) and isinstance(history, list):
+		for entry in history:
+			if isinstance(entry, dict) and entry.get('date') == period_key:
+				reward = _format_reward(entry.get('amount'))
+				if reward:
+					return reward
+	return _format_reward(status.get('amount'))
+
+
 def _eligibility_message(status: dict) -> str:
 	recharge_text = _format_number(status.get('recharge_required'))
 	invited_text = _format_number(status.get('invited'))
@@ -318,3 +332,103 @@ def execute_sub2api_checkin(client: httpx.Client, domain: str, token: str) -> Ch
 			return CheckinResult('confirmed', '签到成功，已确认今日签到。')
 		reason = '签到提交未确认今日签到'
 	return _reconcile(client, domain, token, reason or '签到提交未确认')
+
+
+def _read_calendar_status(client: httpx.Client, domain: str, token: str) -> dict:
+	origin = _origin(domain)
+	headers = {
+		'Accept': 'application/json',
+		'Authorization': f'Bearer {token}',
+		'Referer': f'{origin}/checkin/',
+	}
+	status, payload = _call_api(client, 'GET', domain + SUB2API_CALENDAR_STATUS_PATH, headers=headers)
+	ok, data = _api_data(status, payload)
+	if not ok:
+		detail = _message(payload)
+		if status == 401:
+			raise Sub2ApiError('登录凭据无效或已过期，未发送签到请求。', status=status)
+		if status == 403:
+			raise Sub2ApiError(f'站点拒绝访问{("：" + detail) if detail else ""}，未发送签到请求。', status=status)
+		raise Sub2ApiError(f'查询签到状态失败：{detail or f"HTTP {status}"}', status=status)
+	if not isinstance(data, dict) or type(data.get('enabled')) is not bool:
+		raise Sub2ApiError('签到状态格式异常，未发送签到请求。')
+	if data['enabled'] and type(data.get('checked_in')) is not bool:
+		raise Sub2ApiError('签到状态缺少今日签到标记，未发送签到请求。')
+	return data
+
+
+def _post_calendar_checkin(client: httpx.Client, domain: str, token: str) -> tuple[dict | None, str]:
+	origin = _origin(domain)
+	headers = {
+		'Accept': 'application/json',
+		'Authorization': f'Bearer {token}',
+		'Origin': origin,
+		'Referer': f'{origin}/checkin/',
+	}
+	try:
+		status, payload = _call_api(client, 'POST', domain + SUB2API_CALENDAR_CHECKIN_PATH, headers=headers)
+	except Sub2ApiError as error:
+		if error.uncertain:
+			return None, str(error)
+		raise
+	ok, data = _api_data(status, payload)
+	if not ok:
+		detail = _message(payload)
+		if status == 401:
+			raise Sub2ApiError('登录凭据无效或已过期，未确认签到结果。', status=status)
+		if status == 403:
+			if _is_disabled_message(detail):
+				return {'enabled': False}, ''
+			raise Sub2ApiError(f'站点拒绝签到请求{("：" + detail) if detail else ""}。', status=status)
+		return None, f'签到接口返回失败：{detail or f"HTTP {status}"}'
+	if not isinstance(data, dict):
+		return None, '签到接口返回格式异常'
+	return data, ''
+
+
+def _reconcile_calendar(client: httpx.Client, domain: str, token: str, reason: str) -> CheckinResult:
+	reason = reason.rstrip('。') or '签到提交未确认'
+	try:
+		status = _read_calendar_status(client, domain, token)
+	except Sub2ApiError as error:
+		if _is_disabled_message(str(error)):
+			return CheckinResult('skipped', '站点未开启每日签到功能。')
+		read_error = str(error).rstrip('。')
+		return CheckinResult('failed', f'{reason}；复查失败，签到结果未知，请到网页核对。{read_error}。')
+	if status['enabled'] is False:
+		return CheckinResult('skipped', '站点未开启每日签到功能。')
+	if status['checked_in'] is True:
+		reward = _calendar_reward(status)
+		if reward:
+			return CheckinResult('confirmed', f'签到已确认，今日奖励 ${reward}。')
+		return CheckinResult('confirmed', '签到已确认，今日已签到。')
+	if status.get('can_checkin') is False:
+		return CheckinResult('skipped', '当前暂不满足签到条件，请到站点签到页面查看。')
+	return CheckinResult('failed', f'{reason}；复查显示今日尚未签到。')
+
+
+def execute_sub2api_calendar_checkin(client: httpx.Client, domain: str, token: str) -> CheckinResult:
+	try:
+		status = _read_calendar_status(client, domain, token)
+	except Sub2ApiError as error:
+		if _is_disabled_message(str(error)):
+			return CheckinResult('skipped', '站点未开启每日签到功能。')
+		raise
+	if status['enabled'] is False:
+		return CheckinResult('skipped', '站点未开启每日签到功能。')
+	if status['checked_in'] is True:
+		reward = _calendar_reward(status)
+		if reward:
+			return CheckinResult('already_checked', f'今日已签到，今日奖励 ${reward}。')
+		return CheckinResult('already_checked', '今日已签到。')
+	if status.get('can_checkin') is False:
+		return CheckinResult('skipped', '当前暂不满足签到条件，请到站点签到页面查看。')
+	updated, reason = _post_calendar_checkin(client, domain, token)
+	if updated is not None:
+		if updated.get('enabled') is False:
+			return CheckinResult('skipped', '站点未开启每日签到功能。')
+		reward = _format_reward(updated.get('amount'))
+		if reward:
+			return CheckinResult('awarded', f'签到成功，获得 ${reward} 余额。')
+		reason = '签到提交响应缺少奖励金额'
+	return _reconcile_calendar(client, domain, token, reason or '签到提交未确认')

@@ -9,9 +9,8 @@
 | `anyrouter`（省略时的默认值） | `https://anyrouter.top` | 否 | 查询 New API 当日签到状态，尚未签到时提交一次 |
 | `agentrouter` | `https://ps.air-outer.com` | 否 | 原有账号密码流程登录、退出、重登并核对账号；令牌或 session 读取已认证账号资料 |
 | `agentrouter-org` | `https://agentrouter.org` | 是 | 通过代理访问站点并读取账号资料 / 执行登录签到（支持令牌、session 或账号密码）；未配置代理时跳过并报错 |
-| `hajiminbld` | `https://api.hajiminbld.xyz` | 否 | 按 New API v1 协议查询 `/api/user/checkin` 状态并在未签到时提交一次；站点未启用签到时记录为跳过，不计为失败 |
-| `openastra` | `https://www.openastra.cloud` | 否 | 按 New API v1 协议查询 `/api/user/checkin` 状态并在未签到时提交一次；必须使用 `www` 域名 |
 | `arcabox` | `https://arcabox.org` | 否 | 按 Sub2API 协议使用邮箱+密码或访问令牌登录，查询 `/api/v1/user/checkin?timezone=Asia%2FShanghai` 状态并在未签到时提交一次；功能未开启或未满足邀请/充值资格时记录为跳过；必须使用裸域名 `arcabox.org` |
+| `omniai` | `https://sub.omniai.cc` | 否 | 按 Sub2API 登录与余额协议（`/api/v1/auth/login`、`/api/v1/auth/me`），查询 `/api/checkin/status` 并在未签到时提交 `/api/checkin`；签到暂停或暂不满足条件时记录为跳过 |
 
 其他自定义站点可通过 `PROVIDERS` Secret 定义。
 
@@ -25,9 +24,8 @@
 | --- | --- | --- |
 | `AGENTROUTER_ORG_ACCOUNTS` | `agentrouter-org` | `[{"name":"AgentRouter Org","token":"面板令牌"}]` |
 | `ANYROUTER_TOP_ACCOUNTS` | `anyrouter` | `[{"name":"AnyRouter","token":"面板令牌"}]` |
-| `HAJIMINBLD_ACCOUNTS` | `hajiminbld` | `[{"name":"Star API","token":"面板令牌"}]` |
-| `OPENASTRA_ACCOUNTS` | `openastra` | `[{"name":"OpenAstra","token":"面板令牌"}]` |
 | `ARCABOX_ACCOUNTS` | `arcabox` | `[{"name":"方舟Ai","email":"登录邮箱","password":"登录密码"}]` |
+| `OMNIAI_ACCOUNTS` | `omniai` | `[{"name":"OmniAi","email":"登录邮箱","password":"登录密码"}]` |
 | `AGENTROUTER_ACCOUNTS` | `agentrouter` | `[{"name":"AgentRouter","username":"登录名","password":"密码"}]` |
 | `ANYROUTER_ACCOUNTS` | `anyrouter`（可自定义 `provider`） | 见下方综合示例 |
 
@@ -38,9 +36,8 @@
   {"provider":"anyrouter","name":"AnyRouter 主号 PAT","token":"该站点的面板个人访问令牌"},
   {"provider":"anyrouter","name":"AnyRouter 刷新会话","cookies":{"new_api_refresh":"sid.secret"}},
   {"provider":"agentrouter-org","name":"AgentRouter Org","token":"该站点的面板个人访问令牌"},
-  {"provider":"hajiminbld","name":"Star API","token":"该站点的面板个人访问令牌"},
-  {"provider":"openastra","name":"OpenAstra","token":"该站点的面板个人访问令牌"},
-  {"provider":"arcabox","name":"方舟Ai","email":"登录邮箱","password":"登录密码"}
+  {"provider":"arcabox","name":"方舟Ai","email":"登录邮箱","password":"登录密码"},
+  {"provider":"omniai","name":"OmniAi","email":"登录邮箱","password":"登录密码"}
 ]
 ```
 
@@ -50,9 +47,9 @@
 3. **旧版会话 Cookie**：填写 `session` 或 `cookies: {"session":"…"}`，按站点要求填写 `api_user`。
 4. **账号密码 API 登录**：填写 `username` 或 `email` 搭配 `password`，兼容 New API v1.0 与旧版登录响应。
 
-方舟Ai（`arcabox`）使用 Sub2API 协议，仅支持邮箱+密码登录（`email` 或 `username` + `password`）或直接填写当前有效的访问令牌 `token`/`access_token`，不支持 session/cookie。推荐使用邮箱+密码：访问令牌默认约 24 小时过期，刷新令牌会轮换，脚本每次运行都会重新登录获取新令牌。
+方舟Ai（`arcabox`）与 OmniAi（`omniai`）使用 Sub2API 认证协议，仅支持邮箱+密码登录（`email` 或 `username` + `password`）或直接填写当前有效的访问令牌 `token`/`access_token`，不支持 session/cookie。推荐使用邮箱+密码：访问令牌默认约 24 小时过期，刷新令牌会轮换，脚本每次运行都会重新登录获取新令牌。
 
-专用 Secret（`AGENTROUTER_ORG_ACCOUNTS`、`ANYROUTER_TOP_ACCOUNTS`、`HAJIMINBLD_ACCOUNTS`、`OPENASTRA_ACCOUNTS`、`ARCABOX_ACCOUNTS`、`AGENTROUTER_ACCOUNTS`）仅接受对应内置 `provider`；`ANYROUTER_ACCOUNTS` 可混合多个站点并自动去重。
+专用 Secret（`AGENTROUTER_ORG_ACCOUNTS`、`ANYROUTER_TOP_ACCOUNTS`、`ARCABOX_ACCOUNTS`、`OMNIAI_ACCOUNTS`、`AGENTROUTER_ACCOUNTS`）仅接受对应内置 `provider`；`ANYROUTER_ACCOUNTS` 可混合多个站点并自动去重。
 
 ## 自定义站点 Secret（`PROVIDERS`）
 
@@ -104,7 +101,7 @@ proxies:
 
 - 定时：`agentrouter-signin.yml` 配置 `cron: '0 4,16 * * *'`（北京时间 12:00 与 00:00），统一执行星驰（若已配置 `XINGCHI_ACCOUNTS`）与全部多平台站点；`checkin.yml` 仅保留手动 `workflow_dispatch` 入口，避免重复定时触发和并发推送两条消息。
 - 通知：配置 `TELEGRAM_BOT_TOKEN` + `TELEGRAM_CHAT_ID` 即可推送 Telegram；其余 8 种渠道（SMTP 邮件、PushPlus、Server 酱、钉钉、飞书、企业微信、Gotify、Bark）配置后并行推送。Telegram 超长消息自动安全分段。
-- 余额：成功签到后会附带当前余额。New API / One API 读取 `/api/user/self` 的 `quota`，Sub2API（方舟Ai）读取 `/api/v1/auth/me` 的 `balance`，AgentRouter 读取 `/api/user/self` 的 `quota`；余额查询失败不会影响签到结果，通知中会省略余额。
+- 余额：成功签到后会附带当前余额。New API / One API 读取 `/api/user/self` 的 `quota`，Sub2API（方舟Ai、OmniAi）读取 `/api/v1/auth/me` 的 `balance`，AgentRouter 读取 `/api/user/self` 的 `quota`；余额查询失败不会影响签到结果，通知中会省略余额。
 - 失败日志导出明细：每次运行生成 `checkin_logs/checkin-report.md` 和 `checkin_logs/checkin-report.json`（记录时间、站点、域名、脱敏账号、状态、错误详情与 Run URL，不包含任何凭据），并由 GitHub Actions 上传 Artifact（`checkin-logs-multi-<run_id>-<run_attempt>`，保留 30 天），同时写入 Actions Step Summary 与通知消息。
 
 New API 签到/刷新协议与三层代理模块源自参考项目，沿用仓库 BSD-2-Clause 许可证。[参考项目](https://github.com/millylee/anyrouter-check-in/tree/3b4dfc6bbd701d3e23054c7aeae381215beab508) · [许可证](../LICENSE)

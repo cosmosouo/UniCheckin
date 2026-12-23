@@ -23,7 +23,14 @@ from utils.newapi import (
 )
 from utils.proxy import get_proxy_server
 from utils.report import failure_export_hint, run_url_from_env, write_checkin_report
-from utils.sub2api import Sub2ApiError, execute_sub2api_checkin, login_sub2api, read_sub2api_balance
+from utils.sub2api import (
+	SUB2API_CALENDAR_CHECKIN_PATH,
+	Sub2ApiError,
+	execute_sub2api_calendar_checkin,
+	execute_sub2api_checkin,
+	login_sub2api,
+	read_sub2api_balance,
+)
 from utils.waf import BROWSER_ACCEPT_LANGUAGE, BROWSER_USER_AGENT, WafError, fetch_waf_cookies
 
 NEW_PATH = '/api/user/checkin'
@@ -43,25 +50,27 @@ BUILTINS: dict[str, dict[str, Any]] = {
 		'login_path': '/login',
 		'use_proxy': True,
 	},
-	'hajiminbld': {'domain': 'https://api.hajiminbld.xyz', 'kind': 'newapi', 'login_path': '/login'},
-	'openastra': {'domain': 'https://www.openastra.cloud', 'kind': 'newapi', 'login_path': '/login'},
 	'arcabox': {'domain': 'https://arcabox.org', 'kind': 'sub2api', 'login_path': '/login'},
+	'omniai': {
+		'domain': 'https://sub.omniai.cc',
+		'kind': 'sub2api',
+		'sign_in_path': SUB2API_CALENDAR_CHECKIN_PATH,
+		'login_path': '/login',
+	},
 }
 DEDICATED_ACCOUNT_ENV: dict[str, str] = {
 	'AGENTROUTER_ACCOUNTS': 'agentrouter',
 	'AGENTROUTER_ORG_ACCOUNTS': 'agentrouter-org',
 	'ANYROUTER_TOP_ACCOUNTS': 'anyrouter',
-	'HAJIMINBLD_ACCOUNTS': 'hajiminbld',
-	'OPENASTRA_ACCOUNTS': 'openastra',
 	'ARCABOX_ACCOUNTS': 'arcabox',
+	'OMNIAI_ACCOUNTS': 'omniai',
 }
 ACCOUNT_ENV_ORDER: tuple[tuple[str, str], ...] = (
 	('AGENTROUTER_ACCOUNTS', 'agentrouter'),
 	('AGENTROUTER_ORG_ACCOUNTS', 'agentrouter-org'),
 	('ANYROUTER_TOP_ACCOUNTS', 'anyrouter'),
-	('HAJIMINBLD_ACCOUNTS', 'hajiminbld'),
-	('OPENASTRA_ACCOUNTS', 'openastra'),
 	('ARCABOX_ACCOUNTS', 'arcabox'),
+	('OMNIAI_ACCOUNTS', 'omniai'),
 	('ANYROUTER_ACCOUNTS', 'anyrouter'),
 )
 
@@ -350,7 +359,10 @@ def check_sub2api_account(client, site, auth):
 			token = auth.secret
 		else:
 			raise CheckinError('Sub2API 站点仅支持邮箱+密码登录或访问令牌，不支持 session/cookie。')
-		result = execute_sub2api_checkin(client, site.domain, token)
+		if site.signin == SUB2API_CALENDAR_CHECKIN_PATH:
+			result = execute_sub2api_calendar_checkin(client, site.domain, token)
+		else:
+			result = execute_sub2api_checkin(client, site.domain, token)
 	except Sub2ApiError as error:
 		raise CheckinError(str(error)) from None
 	message = result.message
@@ -617,7 +629,7 @@ def main(argv=None):
 	if not lines:
 		message = (
 			'未配置账号，请设置 XINGCHI_ACCOUNTS、ANYROUTER_ACCOUNTS、AGENTROUTER_ACCOUNTS、AGENTROUTER_ORG_ACCOUNTS、'
-			'ANYROUTER_TOP_ACCOUNTS、HAJIMINBLD_ACCOUNTS、OPENASTRA_ACCOUNTS 或 ARCABOX_ACCOUNTS。'
+			'ANYROUTER_TOP_ACCOUNTS、ARCABOX_ACCOUNTS 或 OMNIAI_ACCOUNTS。'
 		)
 		print(message)
 		details.append(

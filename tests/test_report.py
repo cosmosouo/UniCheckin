@@ -23,8 +23,8 @@ def test_write_checkin_report_outputs_json_and_markdown(tmp_path):
 			'message': '今日已签到',
 		},
 		{
-			'provider': 'hajiminbld',
-			'domain': 'https://api.hajiminbld.xyz',
+			'provider': 'omniai',
+			'domain': 'https://sub.omniai.cc',
 			'account': '备用',
 			'status': 'failed',
 			'message': '站点未启用签到功能',
@@ -34,7 +34,7 @@ def test_write_checkin_report_outputs_json_and_markdown(tmp_path):
 	payload = json.loads((tmp_path / 'checkin-report.json').read_text(encoding='utf-8'))
 	markdown = (tmp_path / 'checkin-report.md').read_text(encoding='utf-8')
 	assert payload['total'] == 2 and payload['failed'] == 1
-	assert payload['entries'][1]['provider'] == 'hajiminbld'
+	assert payload['entries'][1]['provider'] == 'omniai'
 	assert '失败明细' in markdown and '站点未启用签到功能' in markdown
 	assert paths['json'].endswith('checkin-report.json')
 	hint = failure_export_hint(entries, report_paths=paths)

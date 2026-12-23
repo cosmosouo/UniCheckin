@@ -16,9 +16,8 @@ def isolated(monkeypatch, tmp_path):
 		'AGENTROUTER_ACCOUNTS',
 		'AGENTROUTER_ORG_ACCOUNTS',
 		'ANYROUTER_TOP_ACCOUNTS',
-		'HAJIMINBLD_ACCOUNTS',
-		'OPENASTRA_ACCOUNTS',
 		'ARCABOX_ACCOUNTS',
+		'OMNIAI_ACCOUNTS',
 		'PROVIDERS',
 		'AGENTROUTER_SCHEDULE_ENABLED',
 		'CHECKIN_PROXY_URL',
@@ -142,7 +141,7 @@ def test_preflight_stops_before_a_write(monkeypatch, response):
 
 
 def test_disabled_newapi_site_is_skipped_before_a_write(monkeypatch):
-	config(monkeypatch, [{'provider': 'hajiminbld', 'token': 'secret-token'}])
+	config(monkeypatch, [{'provider': 'anyrouter', 'token': 'secret-token'}])
 	details: list[dict[str, str]] = []
 	calls = []
 
@@ -155,7 +154,7 @@ def test_disabled_newapi_site_is_skipped_before_a_write(monkeypatch):
 		details_out=details,
 	)
 	assert not failed
-	assert calls == [('GET', 'api.hajiminbld.xyz')]
+	assert calls == [('GET', 'anyrouter.top')]
 	assert len(lines) == 1 and lines[0].startswith('[跳过]')
 	assert '站点未启用签到功能' in lines[0]
 	assert details[0]['status'] == 'skipped'
@@ -163,7 +162,7 @@ def test_disabled_newapi_site_is_skipped_before_a_write(monkeypatch):
 
 
 def test_disabled_newapi_site_is_skipped_when_reported_by_post(monkeypatch):
-	config(monkeypatch, [{'provider': 'hajiminbld', 'token': 'secret-token'}])
+	config(monkeypatch, [{'provider': 'anyrouter', 'token': 'secret-token'}])
 	details: list[dict[str, str]] = []
 	calls = []
 
@@ -702,7 +701,7 @@ def test_main_uses_full_channel_notification_and_appends_run_url(monkeypatch):
 
 def test_main_reports_disabled_site_as_skipped_without_failure(monkeypatch, tmp_path):
 	monkeypatch.setenv('CHECKIN_LOG_DIR', str(tmp_path / 'logs'))
-	monkeypatch.setenv('HAJIMINBLD_ACCOUNTS', json.dumps([{'name': 'Star API', 'token': 'secret-token'}]))
+	monkeypatch.setenv('ANYROUTER_TOP_ACCOUNTS', json.dumps([{'name': 'AnyRouter', 'token': 'secret-token'}]))
 	real_client = httpx.Client
 	monkeypatch.setattr(
 		app.httpx,
@@ -725,22 +724,19 @@ def test_main_reports_disabled_site_as_skipped_without_failure(monkeypatch, tmp_
 	assert 'secret-token' not in sent[0][1]
 
 
-def test_builtin_hajiminbld_provider_configuration():
-	provider = app.provider_for('hajiminbld', {})
-	assert provider.domain == 'https://api.hajiminbld.xyz'
-	assert provider.kind == 'newapi'
-	assert provider.signin == '/api/user/checkin'
-	assert provider.profile == '/api/user/self'
-	assert provider.use_proxy is False
-	assert provider.bypass_method is None
+@pytest.mark.parametrize('removed', ['hajiminbld', 'openastra'])
+def test_removed_builtin_providers_require_custom_definition(removed):
+	with pytest.raises(app.CheckinError, match='未在 PROVIDERS 中定义此站点'):
+		app.provider_for(removed, {})
 
 
-def test_builtin_openastra_provider_configuration():
-	provider = app.provider_for('openastra', {})
-	assert provider.domain == 'https://www.openastra.cloud'
-	assert provider.kind == 'newapi'
-	assert provider.signin == '/api/user/checkin'
-	assert provider.profile == '/api/user/self'
+def test_builtin_omniai_provider_configuration():
+	provider = app.provider_for('omniai', {})
+	assert provider.domain == 'https://sub.omniai.cc'
+	assert provider.kind == 'sub2api'
+	assert provider.signin == '/api/checkin'
+	assert provider.profile == '/api/v1/auth/me'
+	assert provider.login == '/api/v1/auth/login'
 	assert provider.use_proxy is False
 	assert provider.bypass_method is None
 
@@ -767,8 +763,8 @@ def test_custom_sub2api_provider_uses_sub2api_defaults():
 	assert provider.login == '/api/v1/auth/login'
 
 
-def test_openastra_account_secret_checks_in(monkeypatch):
-	monkeypatch.setenv('OPENASTRA_ACCOUNTS', json.dumps([{'name': 'OpenAstra', 'token': 'pat'}]))
+def test_newapi_dashboard_quota_unit_and_balance(monkeypatch):
+	monkeypatch.setenv('ANYROUTER_TOP_ACCOUNTS', json.dumps([{'name': 'AnyRouter', 'token': 'pat'}]))
 	calls = []
 
 	def handle(request):
@@ -785,10 +781,10 @@ def test_openastra_account_secret_checks_in(monkeypatch):
 	lines, failed = app.run_accounts(transport=httpx.MockTransport(handle))
 	assert not failed and lines[0].startswith('[完成]') and '获得 0.877192 额度' in lines[0]
 	assert calls == [
-		('www.openastra.cloud', 'GET', '/api/user/checkin', 'Bearer pat'),
-		('www.openastra.cloud', 'POST', '/api/user/checkin', 'Bearer pat'),
-		('www.openastra.cloud', 'GET', '/api/status', None),
-		('www.openastra.cloud', 'GET', '/api/user/self', 'Bearer pat'),
+		('anyrouter.top', 'GET', '/api/user/checkin', 'Bearer pat'),
+		('anyrouter.top', 'POST', '/api/user/checkin', 'Bearer pat'),
+		('anyrouter.top', 'GET', '/api/status', None),
+		('anyrouter.top', 'GET', '/api/user/self', 'Bearer pat'),
 	]
 	assert '当前余额 2' in lines[0]
 
@@ -992,14 +988,160 @@ def test_arcabox_uncertain_post_rechecks_status(monkeypatch):
 	)
 
 
+def test_omniai_password_login_checks_in_and_reports_balance(monkeypatch):
+	monkeypatch.setenv(
+		'OMNIAI_ACCOUNTS',
+		json.dumps([{'name': 'OmniAi', 'email': 'user@example.com', 'password': 'secret-password'}]),
+	)
+	calls = []
+
+	def handle(request):
+		calls.append((request.url.host, request.method, request.url.path))
+		assert request.url.host == 'sub.omniai.cc'
+		if request.url.path == '/api/v1/auth/login':
+			assert request.method == 'POST'
+			assert json.loads(request.content) == {'email': 'user@example.com', 'password': 'secret-password'}
+			assert 'authorization' not in request.headers
+			return sub2api_ok({'access_token': 'omni-token', 'token_type': 'Bearer'})
+		assert request.headers['authorization'] == 'Bearer omni-token'
+		if request.url.path == '/api/checkin/status':
+			assert request.method == 'GET'
+			return sub2api_ok(
+				{
+					'enabled': True,
+					'checked_in': False,
+					'can_checkin': True,
+					'amount': 20,
+					'period_key': '2026-12-21',
+					'history': [],
+				}
+			)
+		if request.url.path == '/api/checkin':
+			assert request.method == 'POST' and request.content == b''
+			return sub2api_ok({'amount': 20})
+		assert request.url.path == '/api/v1/auth/me'
+		return sub2api_ok({'balance': 85.5})
+
+	lines, failed = app.run_accounts(transport=httpx.MockTransport(handle))
+	assert not failed and len(lines) == 1
+	assert lines[0].startswith('[完成]') and '$20.00' in lines[0] and '当前余额 $85.50' in lines[0]
+	assert 'secret-password' not in lines[0]
+	assert calls == [
+		('sub.omniai.cc', 'POST', '/api/v1/auth/login'),
+		('sub.omniai.cc', 'GET', '/api/checkin/status'),
+		('sub.omniai.cc', 'POST', '/api/checkin'),
+		('sub.omniai.cc', 'GET', '/api/v1/auth/me'),
+	]
+
+
+def test_omniai_token_already_checked_reports_reward_and_balance(monkeypatch):
+	monkeypatch.setenv('OMNIAI_ACCOUNTS', json.dumps([{'name': 'OmniAi', 'token': 'omni-token'}]))
+	calls = []
+
+	def handle(request):
+		calls.append((request.method, request.url.path))
+		if request.url.path == '/api/v1/auth/me':
+			return sub2api_ok({'balance': 42})
+		return sub2api_ok(
+			{
+				'enabled': True,
+				'checked_in': True,
+				'can_checkin': False,
+				'amount': 10,
+				'period_key': '2026-12-21',
+				'history': [{'date': '2026-12-21', 'amount': 30, 'at': '2026-12-21T01:00:00Z'}],
+			}
+		)
+
+	lines, failed = app.run_accounts(transport=httpx.MockTransport(handle))
+	assert not failed and len(lines) == 1
+	assert (
+		lines[0].startswith('[完成]')
+		and '今日已签到' in lines[0]
+		and '$30.00' in lines[0]
+		and '当前余额 $42.00' in lines[0]
+	)
+	assert calls == [('GET', '/api/checkin/status'), ('GET', '/api/v1/auth/me')]
+
+
+@pytest.mark.parametrize(
+	('response', 'expected'),
+	[
+		(sub2api_ok({'enabled': False}), '站点未开启每日签到功能'),
+		(
+			httpx.Response(403, json={'code': 403, 'message': '每日签到已暂停'}),
+			'站点未开启每日签到功能',
+		),
+		(
+			sub2api_ok({'enabled': True, 'checked_in': False, 'can_checkin': False}),
+			'暂不满足签到条件',
+		),
+	],
+)
+def test_omniai_disabled_or_unavailable_is_skipped(monkeypatch, response, expected):
+	monkeypatch.setenv('OMNIAI_ACCOUNTS', json.dumps([{'token': 'omni-token'}]))
+	details: list[dict[str, str]] = []
+	calls = []
+
+	def handle(request):
+		calls.append((request.method, request.url.path))
+		return response
+
+	lines, failed = app.run_accounts(transport=httpx.MockTransport(handle), details_out=details)
+	assert not failed and calls == [('GET', '/api/checkin/status')]
+	assert len(lines) == 1 and lines[0].startswith('[跳过]') and expected in lines[0]
+	assert details[0]['status'] == 'skipped'
+	assert 'omni-token' not in str(lines)
+
+
+@pytest.mark.parametrize('post_outcome', ['timeout', 'conflict'])
+def test_omniai_uncertain_or_conflict_post_rechecks_status(monkeypatch, post_outcome):
+	monkeypatch.setenv('OMNIAI_ACCOUNTS', json.dumps([{'token': 'omni-token'}]))
+	calls = []
+
+	def handle(request):
+		calls.append((request.method, request.url.path))
+		if request.url.path == '/api/v1/auth/me':
+			return sub2api_ok({'balance': 50})
+		if request.method == 'POST':
+			if post_outcome == 'timeout':
+				raise httpx.ReadTimeout('fixture')
+			return httpx.Response(409, json={'code': 409, 'message': '今日已签到'})
+		checked_in = len(calls) == 3
+		return sub2api_ok(
+			{
+				'enabled': True,
+				'checked_in': checked_in,
+				'can_checkin': not checked_in,
+				'amount': 10,
+				'period_key': '2026-12-21',
+				'history': [{'date': '2026-12-21', 'amount': 10}] if checked_in else [],
+			}
+		)
+
+	lines, failed = app.run_accounts(transport=httpx.MockTransport(handle))
+	assert not failed
+	assert calls == [
+		('GET', '/api/checkin/status'),
+		('POST', '/api/checkin'),
+		('GET', '/api/checkin/status'),
+		('GET', '/api/v1/auth/me'),
+	]
+	assert (
+		lines[0].startswith('[完成]')
+		and '签到已确认' in lines[0]
+		and '$10.00' in lines[0]
+		and '当前余额 $50.00' in lines[0]
+	)
+
+
 @pytest.mark.parametrize(
 	('env_key', 'domain', 'auth'),
 	[
 		('AGENTROUTER_ORG_ACCOUNTS', 'agentrouter.org', {'token': 't1'}),
 		('ANYROUTER_TOP_ACCOUNTS', 'anyrouter.top', {'token': 't2'}),
-		('HAJIMINBLD_ACCOUNTS', 'api.hajiminbld.xyz', {'token': 't3'}),
-		('OPENASTRA_ACCOUNTS', 'www.openastra.cloud', {'token': 't4'}),
-		('ARCABOX_ACCOUNTS', 'arcabox.org', {'token': 't5'}),
+		('ARCABOX_ACCOUNTS', 'arcabox.org', {'token': 't3'}),
+		('OMNIAI_ACCOUNTS', 'sub.omniai.cc', {'token': 't4'}),
 	],
 )
 def test_dedicated_site_account_secrets(monkeypatch, env_key, domain, auth):
@@ -1021,6 +1163,10 @@ def test_dedicated_site_account_secrets(monkeypatch, env_key, domain, auth):
 					'entries': [],
 				}
 			)
+		if request.url.host == 'sub.omniai.cc':
+			if request.url.path == '/api/v1/auth/me':
+				return sub2api_ok({'balance': 10})
+			return sub2api_ok({'enabled': True, 'checked_in': True, 'can_checkin': False, 'amount': 10})
 		return status(True)
 
 	lines, failed = app.run_accounts(transport=httpx.MockTransport(handle))
@@ -1034,9 +1180,8 @@ def test_dedicated_site_account_secrets(monkeypatch, env_key, domain, auth):
 	[
 		'AGENTROUTER_ORG_ACCOUNTS',
 		'ANYROUTER_TOP_ACCOUNTS',
-		'HAJIMINBLD_ACCOUNTS',
-		'OPENASTRA_ACCOUNTS',
 		'ARCABOX_ACCOUNTS',
+		'OMNIAI_ACCOUNTS',
 	],
 )
 def test_dedicated_site_secrets_reject_wrong_provider(monkeypatch, env_key):
@@ -1084,12 +1229,12 @@ def test_run_accounts_records_structured_details_and_main_exports_failure_report
 	monkeypatch.setenv('GITHUB_REPOSITORY', 'cosmosouo/APIauto-checkin')
 	monkeypatch.setenv('GITHUB_RUN_ID', '555')
 	monkeypatch.setenv('GITHUB_RUN_ATTEMPT', '2')
-	monkeypatch.setenv('HAJIMINBLD_ACCOUNTS', json.dumps([{'name': 'star', 'token': 'bad-token'}]))
+	monkeypatch.setenv('OMNIAI_ACCOUNTS', json.dumps([{'name': 'omni', 'token': 'bad-token'}]))
 	monkeypatch.setenv('ANYROUTER_TOP_ACCOUNTS', json.dumps([{'name': 'main', 'token': 'good-token'}]))
 
 	def handle(request):
-		if request.url.host == 'api.hajiminbld.xyz':
-			return httpx.Response(403, json={'success': False, 'message': 'ACCESS_TOKEN_SCOPE_DENIED'})
+		if request.url.host == 'sub.omniai.cc':
+			return httpx.Response(403, json={'code': 403, 'message': 'ACCESS_DENIED'})
 		return status(True)
 
 	real_client = httpx.Client
@@ -1107,10 +1252,10 @@ def test_run_accounts_records_structured_details_and_main_exports_failure_report
 	assert payload['total'] == 2 and payload['failed'] == 1
 	assert payload['run_url'] == 'https://github.com/cosmosouo/APIauto-checkin/actions/runs/555'
 	by_provider = {entry['provider']: entry for entry in payload['entries']}
-	assert by_provider['hajiminbld']['status'] == 'failed'
+	assert by_provider['omniai']['status'] == 'failed'
 	assert by_provider['anyrouter']['status'] == 'success'
 	md = report_md.read_text(encoding='utf-8')
-	assert '失败明细' in md and 'api.hajiminbld.xyz' in md and 'bad-token' not in md
+	assert '失败明细' in md and 'sub.omniai.cc' in md and 'bad-token' not in md
 	assert len(sent) == 1
 	assert '失败明细日志' in sent[0][1]
 	assert 'checkin-logs-multi-555-2' in sent[0][1]
